@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import React from 'react';
 import { View } from 'react-native';
 
-import { Banner, Card, ListRow, Row, Screen, T } from '../../components/ui';
+import { Banner, Btn, Card, ListRow, Row, Screen, T } from '../../components/ui';
 import { counts, owedTotals, totals } from '../../lib/db';
 import { monthName, monthRange } from '../../lib/dates';
 import { formatMoney } from '../../lib/money';
@@ -47,6 +47,8 @@ export default function Home() {
           <Stat label="Kept" value={data?.t.kept ?? 0} />
         </Row>
       </Card>
+      <Btn title="Copy for AI" primary onPress={() => router.push('/ai-copy')} style={{ paddingVertical: 16, marginBottom: 8 }} />
+      <Btn title="Paste AI reply" onPress={() => router.push('/ai-paste')} style={{ paddingVertical: 16, marginBottom: 10 }} />
       <Card style={{ padding: 0, overflow: 'hidden' }}>
         <ListRow title={`Pending: ${data?.n.pending ?? 0}`} subtitle="Payments waiting for details" onPress={() => router.push('/pending')} />
         <ListRow title={`Unrecognized: ${data?.n.unrecognized ?? 0}`} subtitle="Money messages Paishe wasn't sure about" onPress={() => router.push('/unrecognized')} />
