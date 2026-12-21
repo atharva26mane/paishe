@@ -50,7 +50,7 @@ export default function Home() {
       <Card style={{ padding: 0, overflow: 'hidden' }}>
         <ListRow title={`Pending: ${data?.n.pending ?? 0}`} subtitle="Payments waiting for details" onPress={() => router.push('/pending')} />
         <ListRow title={`Unrecognized: ${data?.n.unrecognized ?? 0}`} subtitle="Money messages Paishe wasn't sure about" onPress={() => router.push('/unrecognized')} />
-        <ListRow title={`Others owe you: ${formatMoney(data?.o.theyOwe ?? 0)}`} subtitle={`You owe others: ${formatMoney(data?.o.iOwe ?? 0)}`} />
+        <ListRow title={`Others owe you: ${formatMoney(data?.o.theyOwe ?? 0)}`} subtitle={`You owe others: ${formatMoney(data?.o.iOwe ?? 0)}`} onPress={() => router.push('/owed')} />
       </Card>
     </Screen>
   );

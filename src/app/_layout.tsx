@@ -19,10 +19,13 @@ function AppStack() {
         <Stack.Screen name="setup" options={{ title: 'Setup checklist' }} />
         <Stack.Screen name="test-tools" options={{ title: 'Test tools' }} />
         <Stack.Screen name="pending" options={{ title: 'Pending' }} />
-        <Stack.Screen name="tx/[id]" options={{ title: 'Payment' }} />
+        <Stack.Screen name="tx/[id]" options={{ title: 'Edit payment' }} />
         <Stack.Screen name="watched-apps" options={{ title: 'Watched apps' }} />
         <Stack.Screen name="unrecognized" options={{ title: 'Unrecognized' }} />
         <Stack.Screen name="own-names" options={{ title: 'My own names' }} />
+        <Stack.Screen name="tx/new" options={{ title: 'Add payment' }} />
+        <Stack.Screen name="categories" options={{ title: 'Categories & sources' }} />
+        <Stack.Screen name="owed" options={{ title: 'Money owed' }} />
       </Stack>
     </>
   );

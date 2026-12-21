@@ -2,6 +2,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import React from 'react';
 import { Alert } from 'react-native';
 
+import { answerJson, TxForm } from '../../components/TxForm';
 import { Btn, Card, Screen, Section, T } from '../../components/ui';
 import { getTx } from '../../lib/db';
 import { dayLabel, time12 } from '../../lib/dates';
@@ -10,7 +11,7 @@ import PaisheNative from '../../lib/native';
 import { typeColor, useTheme } from '../../lib/theme';
 import { useData } from '../../lib/useData';
 
-export default function TxDetail() {
+export default function TxEdit() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const txId = Number(id);
   const { c } = useTheme();
@@ -24,22 +25,36 @@ export default function TxDetail() {
       <Card>
         <T bold size={18} color={typeColor(c, tx.type)}>{headline(tx.type, tx.amount_paise, tx.merchant)}</T>
         <T sub size={13} style={{ marginTop: 4 }}>
-          {[dayLabel(tx.occurred_at), time12(tx.occurred_at), tx.account_last4 ? `A/c ${tx.account_last4}` : null, tx.source]
+          {[dayLabel(tx.occurred_at), time12(tx.occurred_at), tx.account_last4 ? `A/c ${tx.account_last4}` : null,
+            tx.source === 'NOTIFICATION' ? 'UPI app' : tx.source === 'MANUAL' ? 'Cash/manual' : 'SMS',
+            tx.status === 'PENDING' ? 'Pending' : 'Done']
             .filter(Boolean)
             .join(' · ')}
         </T>
-        <T style={{ marginTop: 8 }}>Category: {tx.category_name ?? '—'}</T>
-        {tx.type === 'DEBIT' ? <T>Need / Want: {tx.need_want === 'NEED' ? 'Need' : tx.need_want === 'WANT' ? 'Want' : '—'}</T> : null}
-        <T>Note: {tx.note ?? '—'}</T>
-        <T>Status: {tx.status === 'PENDING' ? 'Pending' : 'Done'}</T>
-        {tx.upi_ref ? <T sub size={13}>Ref: {tx.upi_ref}</T> : null}
+        {tx.upi_ref ? <T sub size={12}>Ref {tx.upi_ref}</T> : null}
       </Card>
-      <Btn title="Answer in popup" primary onPress={() => PaisheNative.showPopup(tx.id)} style={{ marginBottom: 8 }} />
+
+      <TxForm
+        key={`${tx.id}-${tx.status}`}
+        initial={tx}
+        submitLabel="Save changes"
+        requireComplete={false}
+        onSubmit={async (v) => {
+          await PaisheNative.saveAnswer(tx.id, answerJson(v, { updateDetails: true }));
+          router.back();
+        }}
+      />
+      <T sub size={12} style={{ marginTop: 6 }}>
+        It stays Pending until it has a category (and Need/Want for a debit).
+      </T>
+
+      <Btn title="Answer in popup instead" onPress={() => PaisheNative.showPopup(tx.id)} style={{ marginTop: 12 }} />
       <Btn
         title="Delete payment"
         danger
+        style={{ marginTop: 8 }}
         onPress={() =>
-          Alert.alert('Delete this payment?', 'This cannot be undone.', [
+          Alert.alert('Delete this payment?', 'It is removed for good, with any split linked to it.', [
             { text: 'Cancel', style: 'cancel' },
             {
               text: 'Delete',

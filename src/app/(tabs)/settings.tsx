@@ -27,6 +27,12 @@ export default function SettingsScreen() {
         <ListRow title="Unrecognized messages" onPress={() => router.push('/unrecognized')} />
       </Card>
 
+      <Section title="Money" />
+      <Card style={{ padding: 0, overflow: 'hidden' }}>
+        <ListRow title="Categories & sources" subtitle="Add, rename, delete, reorder" onPress={() => router.push('/categories')} />
+        <ListRow title="Money owed" subtitle="Friends owe you / you owe" onPress={() => router.push('/owed')} />
+      </Card>
+
       <Section title="Reminder for pending payments" />
       <Card>
         <T sub size={13} style={{ marginBottom: 6 }}>
