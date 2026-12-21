@@ -1,0 +1,17 @@
+node_modules/
+.expo/
+dist/
+web-build/
+android/
+ios/
+coverage/
+*.jks
+*.keystore
+*.p12
+*.pem
+keystore*.properties
+.env
+.env.*
+npm-debug.*
+*.log
+.DS_Store
