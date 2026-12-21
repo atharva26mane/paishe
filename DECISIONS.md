@@ -32,3 +32,9 @@ Small choices made while building, so nothing is a surprise later.
 - A TX line whose name is a *source* for a debit (or a category for a credit) is a warning, not an "add new" offer.
 - Pending transactions that get a category from the AI stay Pending only if Need/Want is still missing (debits). "Self transfer / Card bill" needs no Need/Want.
 - Applying saves the report and the ticked category changes in one database transaction. The AI's totals are shown as the AI wrote them; Home always shows Paishe's own totals.
+
+## Phase 5
+- **Lock** uses the phone's fingerprint with PIN/pattern fallback (expo-local-authentication), on app open and after 1 minute in the background. Turning it on or off asks for the fingerprint first. The popup over other apps never asks (it must be fast).
+- **Backup** is one JSON file (`paishe-backup-YYYY-MM-DD.json`) with every table except the "seen messages" list, plus settings and the schema version, saved in a folder you pick (Storage Access Framework). Import shows N transactions and the date range, asks twice, then replaces everything in one database transaction (if anything fails, nothing changes). Only known columns are read from the file.
+- A backup from a newer Paishe (higher schema version) is refused with "update the app first".
+- **Theme**: System / Dark / Light, also used by the popup.
