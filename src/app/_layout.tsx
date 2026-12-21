@@ -20,6 +20,8 @@ function AppStack() {
         <Stack.Screen name="test-tools" options={{ title: 'Test tools' }} />
         <Stack.Screen name="pending" options={{ title: 'Pending' }} />
         <Stack.Screen name="tx/[id]" options={{ title: 'Payment' }} />
+        <Stack.Screen name="watched-apps" options={{ title: 'Watched apps' }} />
+        <Stack.Screen name="unrecognized" options={{ title: 'Unrecognized' }} />
       </Stack>
     </>
   );
