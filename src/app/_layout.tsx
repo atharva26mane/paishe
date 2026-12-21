@@ -22,6 +22,7 @@ function AppStack() {
         <Stack.Screen name="tx/[id]" options={{ title: 'Payment' }} />
         <Stack.Screen name="watched-apps" options={{ title: 'Watched apps' }} />
         <Stack.Screen name="unrecognized" options={{ title: 'Unrecognized' }} />
+        <Stack.Screen name="own-names" options={{ title: 'My own names' }} />
       </Stack>
     </>
   );

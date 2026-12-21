@@ -22,6 +22,7 @@ export default function SettingsScreen() {
       <Card style={{ padding: 0, overflow: 'hidden' }}>
         <ListRow title="Setup checklist" subtitle="Permissions Paishe needs" onPress={() => router.push('/setup')} />
         <ListRow title="Watched apps" subtitle="Which UPI apps' alerts to read" onPress={() => router.push('/watched-apps')} />
+        <ListRow title="My own names" subtitle="To spot transfers to your own accounts" onPress={() => router.push('/own-names')} />
         <ListRow title="Pending payments" onPress={() => router.push('/pending')} />
         <ListRow title="Unrecognized messages" onPress={() => router.push('/unrecognized')} />
       </Card>
