@@ -1,6 +1,6 @@
 import * as LocalAuthentication from 'expo-local-authentication';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, View } from 'react-native';
+import { AppState, StyleSheet, View } from 'react-native';
 
 import { getSetting } from '../lib/db';
 import { useTheme } from '../lib/theme';
@@ -66,15 +66,22 @@ export function LockGate({ children }: { children: React.ReactNode }) {
     return () => sub.remove();
   }, [unlock]);
 
-  if (!checked) return <View style={{ flex: 1, backgroundColor: c.bg }} />;
-  if (locked) {
-    return (
-      <View style={{ flex: 1, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-        <T bold size={22}>Paishe is locked</T>
-        <T sub style={{ marginTop: 6, marginBottom: 16, textAlign: 'center' }}>Use your fingerprint or phone PIN to open.</T>
-        <Btn title="Unlock" primary onPress={unlock} />
-      </View>
-    );
-  }
-  return <>{children}</>;
+  // The screens stay mounted under the lock cover, so you come back to where you were.
+  return (
+    <View style={{ flex: 1 }}>
+      {children}
+      {!checked || locked ? (
+        <View
+          style={[StyleSheet.absoluteFill, { backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center', padding: 24 }]}>
+          {checked ? (
+            <>
+              <T bold size={22}>Paishe is locked</T>
+              <T sub style={{ marginTop: 6, marginBottom: 16, textAlign: 'center' }}>Use your fingerprint or phone PIN to open.</T>
+              <Btn title="Unlock" primary onPress={unlock} />
+            </>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
 }
