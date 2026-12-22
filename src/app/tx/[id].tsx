@@ -26,7 +26,7 @@ export default function TxEdit() {
         <T bold size={18} color={typeColor(c, tx.type)}>{headline(tx.type, tx.amount_paise, tx.merchant)}</T>
         <T sub size={13} style={{ marginTop: 4 }}>
           {[dayLabel(tx.occurred_at), time12(tx.occurred_at), tx.account_last4 ? `A/c ${tx.account_last4}` : null,
-            tx.source === 'NOTIFICATION' ? 'UPI app' : tx.source === 'MANUAL' ? 'Cash/manual' : 'SMS',
+            tx.source === 'NOTIFICATION' ? 'UPI app' : tx.source === 'MANUAL' ? 'Cash/manual' : tx.source === 'STATEMENT' ? `${tx.sender ?? ''} statement`.trim() : 'SMS',
             tx.bank && tx.source !== 'MANUAL' ? tx.bank : null,
             tx.status === 'PENDING' ? 'Pending' : tx.status === 'IMPORTED' ? 'Imported' : 'Done']
             .filter(Boolean)
@@ -34,11 +34,11 @@ export default function TxEdit() {
         </T>
         {tx.upi_ref ? <T sub size={12}>Ref {tx.upi_ref}</T> : null}
         {tx.out_of_totals ? <T sub size={12}>Left out of totals: failed and reversed</T> : null}
-        {tx.merchant_raw && tx.merchant_raw !== tx.merchant ? <T sub size={12}>Name in the SMS: {tx.merchant_raw}</T> : null}
+        {tx.merchant_raw && tx.merchant_raw !== tx.merchant ? <T sub size={12}>Name in the {tx.source === 'STATEMENT' ? 'statement' : 'SMS'}: {tx.merchant_raw}</T> : null}
       </Card>
       {tx.raw_text && tx.status === 'IMPORTED' ? (
         <>
-          <Section title="Original message" />
+          <Section title={tx.source === 'STATEMENT' ? 'Lines in the statement' : 'Original message'} />
           <Card>
             <T size={13} sub>{tx.raw_text}</T>
           </Card>
@@ -77,7 +77,7 @@ export default function TxEdit() {
       />
       {tx.raw_text && tx.status !== 'IMPORTED' ? (
         <>
-          <Section title="Original message" />
+          <Section title={tx.source === 'STATEMENT' ? 'Lines in the statement' : 'Original message'} />
           <Card>
             <T size={13} sub>{tx.raw_text}</T>
           </Card>

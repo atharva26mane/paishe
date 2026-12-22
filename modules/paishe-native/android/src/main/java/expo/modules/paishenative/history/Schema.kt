@@ -10,7 +10,7 @@ import expo.modules.paishenative.logic.Names
  * Unrecognized formats.
  */
 object Schema {
-  const val VERSION = 2
+  const val VERSION = 3
 
   fun migrate(db: SqlDb, from: Int, to: Int) {
     var v = from
@@ -18,6 +18,7 @@ object Schema {
       when (v) {
         0 -> v1(db)
         1 -> v2(db)
+        2 -> v3(db)
       }
       v++
     }
@@ -311,5 +312,52 @@ object Schema {
       val bank = Banks.fromSender(r.s("source") ?: "SMS", r.s("sender"))
       db.exec("UPDATE unrecognized SET bank=?, format_key=? WHERE id=?", bank, Formats.key(bank, r.s("raw_text") ?: ""), r.l("id"))
     }
+  }
+
+  /**
+   * Version 3 (PhonePe / Google Pay statement import): the app's transaction id, which statement import
+   * added a payment, and what an import filled into payments that were already there (so Undo can put it back).
+   * Separate from the SMS scan's imports table so the two never mix.
+   */
+  fun v3(db: SqlDb) {
+    db.exec("ALTER TABLE transactions ADD COLUMN txn_id TEXT")
+    db.exec("ALTER TABLE transactions ADD COLUMN stmt_import_id INTEGER")
+    db.exec("CREATE INDEX IF NOT EXISTS idx_tx_txn ON transactions(txn_id)")
+    db.exec("CREATE INDEX IF NOT EXISTS idx_tx_stmt ON transactions(stmt_import_id)")
+    db.exec(
+      """
+      CREATE TABLE IF NOT EXISTS statement_imports (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        app TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('IMPORTED','UNDONE')),
+        imported_at INTEGER NOT NULL,
+        undone_at INTEGER,
+        from_time INTEGER,
+        to_time INTEGER,
+        found INTEGER NOT NULL DEFAULT 0,
+        new_count INTEGER NOT NULL DEFAULT 0,
+        already_count INTEGER NOT NULL DEFAULT 0,
+        filled_count INTEGER NOT NULL DEFAULT 0,
+        possible_added INTEGER NOT NULL DEFAULT 0,
+        possible_skipped INTEGER NOT NULL DEFAULT 0,
+        failed_count INTEGER NOT NULL DEFAULT 0,
+        unrec_count INTEGER NOT NULL DEFAULT 0,
+        kept_count INTEGER NOT NULL DEFAULT 0,
+        backup_path TEXT
+      )
+      """.trimIndent(),
+    )
+    db.exec(
+      """
+      CREATE TABLE IF NOT EXISTS statement_fills (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        import_id INTEGER NOT NULL,
+        tx_id INTEGER NOT NULL,
+        field TEXT NOT NULL,
+        old_value TEXT,
+        new_value TEXT
+      )
+      """.trimIndent(),
+    )
   }
 }

@@ -29,6 +29,20 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     predictiveBackGestureEnabled: false,
     // HARD RULE: 100% offline. CI also checks the built APK.
     blockedPermissions: ['android.permission.INTERNET'],
+    // Android Share → Paishe for PhonePe / Google Pay statement files (read offline).
+    intentFilters: [
+      {
+        action: 'SEND',
+        category: ['DEFAULT'],
+        data: [
+          { mimeType: 'application/pdf' },
+          { mimeType: 'text/csv' },
+          { mimeType: 'text/comma-separated-values' },
+          { mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+          { mimeType: 'application/vnd.ms-excel' },
+        ],
+      },
+    ],
   },
   plugins: [
     'expo-router',
