@@ -55,6 +55,11 @@ export default function SettingsScreen() {
       <Card style={{ padding: 0, overflow: 'hidden' }}>
         <ListRow title="Categories & sources" subtitle="Add, rename, delete, reorder" onPress={() => router.push('/categories')} />
         <ListRow title="Money owed" subtitle="Friends owe you / you owe" onPress={() => router.push('/owed')} />
+        <ListRow
+          title="Import statement"
+          subtitle="PhonePe or Google Pay file (PDF, Excel, CSV)"
+          onPress={() => router.push('/statement-import')}
+        />
       </Card>
 
       <Section title="Reminder for pending payments" />

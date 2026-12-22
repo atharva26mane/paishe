@@ -46,3 +46,11 @@ Small choices made while building, so nothing is a surprise later.
 - Need/Want moved above categories in the popup and the edit form: with 15 category chips it sat below the fold, Save failed silently (the error was at the bottom of the scroll), and payments stayed Pending.
 - The popup's error now sits right above Save; the missing field's label turns red.
 - The edit screen and manual add now need the same answers as the popup (his rule: category + Need/Want for debits). Pending rows say what is missing.
+
+## Statement import (PhonePe / Google Pay)
+- Own native module **PaisheStatement** (`statement/` package) so it doesn't share files with the SMS history scan.
+- Two ways in: Settings → Import statement, and Android Share → Paishe (intent filter for PDF, CSV, Excel). A shared file is copied into the app's private cache at once (the share's read permission doesn't last) and deleted after Import or Cancel, or when the screen closes.
+- **PDF** is read with PdfBox-Android (offline, no INTERNET). **Excel** (.xlsx) and **CSV** are read with plain Java. Old .xls and password-locked Excel files can't be read; the screen says so in plain words.
+- **Passwords** are used once, in memory, to open the file. Never saved to the database, settings, logs or anywhere else; the field is cleared after every try.
+- **Duplicates** (`StatementMatch`): UTR / ref first, then the app's transaction id. A match only fills details that are missing (a better name than a UPI id or "Unknown", the ref, the account, the transaction id) and never a field edited by hand. Money in matches money in (a "received" in the file can be a refund in Paishe), money out matches money out, so a refund that keeps the payment's ref never merges with the payment. Without a ref: same amount + direction within 3 minutes (same day when the file has no time) = **Possible duplicate**, which he decides. Failed payments are left out. A line repeated inside one file counts once.
+- **File layouts are not guessed**: the PhonePe and Google Pay readers are written from his hidden samples. Test files in the repo are made up.
