@@ -47,7 +47,8 @@ PY
 }
 # Tap a button that may be below the fold: close the keyboard, then scroll down until it shows.
 tap_scroll() {
-  adb shell input keyevent 111 >/dev/null 2>&1 # ESC hides the keyboard
+  # BACK closes the keyboard when it is up (and only then, so we never leave the screen)
+  if adb shell dumpsys input_method | grep -qE "mInputShown=true|isInputViewShown=true"; then adb shell input keyevent 4; sleep 1; fi
   for _ in 1 2 3 4 5; do
     tap "$1" && return 0
     adb shell input swipe 160 520 160 140 300
