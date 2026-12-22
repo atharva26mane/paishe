@@ -17,7 +17,6 @@ object ShareInbox {
   @Volatile var pendingPath: String? = null
   @Volatile var pendingError: String? = null
   @Volatile var listener: (() -> Unit)? = null
-  @Volatile private var lastHandled: String? = null
 
   /** JS takes the waiting file once. */
   fun take(): Map<String, Any?>? {
@@ -32,9 +31,9 @@ object ShareInbox {
   fun handle(ctx: Context, intent: Intent?) {
     if (intent?.action != Intent.ACTION_SEND) return
     val uri: Uri = streamOf(intent) ?: return
-    val key = uri.toString()
-    if (key == lastHandled) return
-    lastHandled = key
+    // Each share is handled once: onNewIntent fires once per share, and onCreate skips a restored activity.
+    // Sharing the same file again (to import it again) must work, so the link itself is not remembered.
+    intent.action = null
     val app = ctx.applicationContext
     Thread {
       try {
