@@ -4,7 +4,11 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import expo.modules.paishenative.history.HistoryStore
+import expo.modules.paishenative.logic.Banks
 import expo.modules.paishenative.logic.ExistingTx
+import expo.modules.paishenative.logic.Formats
+import expo.modules.paishenative.logic.Names
 import expo.modules.paishenative.logic.ParsedTx
 import expo.modules.paishenative.logic.Roles
 import expo.modules.paishenative.logic.TxType
@@ -79,6 +83,7 @@ data class Answer(
 
 class Repo(context: Context) {
   val db: SQLiteDatabase = PaisheDb.get(context)
+  val history = HistoryStore(AndroidSqlDb(db))
 
   // ---------- settings ----------
   fun setting(key: String): String? =
@@ -128,7 +133,15 @@ class Repo(context: Context) {
   }
 
   fun insertParsed(p: ParsedTx, suggestedRole: String?, now: Long): Long {
+    val extra = history.liveExtras(p)
     val v = ContentValues().apply {
+      put("name_key", extra.nameKey)
+      put("bank", extra.bank)
+      // "category once per name" rule: the popup opens with it already picked
+      if (extra.categoryId != null) {
+        put("category_id", extra.categoryId)
+        put("category_by", "RULE")
+      }
       put("type", p.type.name)
       put("amount_paise", p.amountPaise)
       put("merchant", p.merchantOrPerson)
@@ -259,15 +272,22 @@ class Repo(context: Context) {
     try {
       val cat = category(a.categoryId)
       val complete = isComplete(a.type, a.categoryId, a.needWant)
+      val oldStatus = db.rawQuery("SELECT status FROM transactions WHERE id=?", arrayOf(id.toString())).use {
+        if (it.moveToFirst()) it.getString(0) else "PENDING"
+      }
       val v = ContentValues().apply {
         put("type", a.type.name)
         put("amount_paise", a.amountPaise)
         if (a.categoryId != null) put("category_id", a.categoryId) else putNull("category_id")
         if (a.type == TxType.DEBIT && a.needWant != null) put("need_want", a.needWant) else putNull("need_want")
         if (a.note != null) put("note", a.note) else putNull("note")
-        put("status", if (complete) "DONE" else "PENDING")
+        // Imported (old SMS) payments never move into Pending: they stay Imported until complete.
+        put("status", if (complete) "DONE" else if (oldStatus == "IMPORTED") "IMPORTED" else "PENDING")
         put("updated_at", now)
+        put("user_edited", 1)
+        if (a.categoryId != null) put("category_by", "HAND") else putNull("category_by")
         if (a.updateDetails) {
+          put("name_key", Names.key(Names.clean(a.merchant) ?: a.merchant))
           if (a.merchant != null) put("merchant", a.merchant) else putNull("merchant")
           if (a.occurredAt != null) put("occurred_at", a.occurredAt)
         }
@@ -326,6 +346,8 @@ class Repo(context: Context) {
       put("merchant", merchant)
       put("source", "MANUAL")
       put("sender", "Cash/manual")
+      put("bank", "Cash")
+      put("name_key", Names.key(Names.clean(merchant) ?: merchant))
       put("occurred_at", occurredAt)
       put("created_at", now)
       put("updated_at", now)
@@ -343,6 +365,9 @@ class Repo(context: Context) {
       put("source", source)
       put("received_at", time)
       put("status", "OPEN")
+      val bank = Banks.fromSender(source, sender)
+      put("bank", bank)
+      put("format_key", Formats.key(bank, text))
     }
     return db.insertOrThrow("unrecognized", null, v)
   }
@@ -353,12 +378,16 @@ class Repo(context: Context) {
     var sender: String? = null
     var source = "SMS"
     var time = now
-    db.rawQuery("SELECT raw_text, sender, source, received_at FROM unrecognized WHERE id=?", arrayOf(id.toString())).use { c ->
+    var importId: Long? = null
+    var smsKey: String? = null
+    db.rawQuery("SELECT raw_text, sender, source, received_at, import_id, sms_key FROM unrecognized WHERE id=?", arrayOf(id.toString())).use { c ->
       if (!c.moveToFirst()) return null
       text = c.getString(0)
       sender = c.getStringOrNull(1)
       source = c.getString(2)
       time = c.getLong(3)
+      importId = c.getLongOrNull(4)
+      smsKey = c.getStringOrNull(5)
     }
     db.beginTransaction()
     try {
@@ -372,11 +401,18 @@ class Repo(context: Context) {
         put("occurred_at", time)
         put("created_at", now)
         put("updated_at", now)
-        put("status", "PENDING")
+        // from an old-SMS import: Imported, no popup; otherwise Pending + popup as before
+        put("status", if (importId != null) "IMPORTED" else "PENDING")
         put("reminded", 1)
+        put("bank", Banks.fromSender(source, sender))
+        put("name_key", Names.key(Names.clean(merchant) ?: merchant))
+        put("merchant_raw", merchant)
+        if (importId != null) put("import_id", importId)
+        if (smsKey != null) put("sms_key", smsKey)
       }
       val txId = db.insertOrThrow("transactions", null, v)
       db.execSQL("UPDATE unrecognized SET status='CONVERTED', tx_id=? WHERE id=?", arrayOf<Any?>(txId, id))
+      db.execSQL("UPDATE scanned_sms SET kind='TX', tx_id=? WHERE unrec_id=?", arrayOf<Any?>(txId, id))
       db.setTransactionSuccessful()
       return txId
     } finally {

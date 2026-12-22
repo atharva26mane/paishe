@@ -18,10 +18,18 @@ export type Tx = {
   category_id: number | null;
   need_want: 'NEED' | 'WANT' | null;
   note: string | null;
-  status: 'PENDING' | 'DONE';
+  status: 'PENDING' | 'DONE' | 'IMPORTED';
   suggested_role: string | null;
   category_name: string | null;
   category_skip: number | null;
+  merchant_raw: string | null;
+  name_key: string | null;
+  bank: string | null;
+  import_id: number | null;
+  user_edited: number;
+  category_by: string | null;
+  /** 'REVERSED' = failed + reversed payment: left out of totals */
+  out_of_totals: string | null;
 };
 
 export type Cat = {
@@ -54,6 +62,9 @@ export type Unrecognized = {
   source: string;
   received_at: number;
   status: string;
+  format_key: string | null;
+  bank: string | null;
+  import_id: number | null;
 };
 
 export async function q<T = Row>(sql: string, args: unknown[] = []): Promise<T[]> {
@@ -156,13 +167,16 @@ export async function counts() {
 
 export type Totals = { spent: number; earned: number; refunds: number; kept: number; count: number };
 
-/** Kept = Earned + Refunds - Spent. "Self transfer / Card bill" (skip_totals) is left out. */
+/**
+ * Kept = Earned + Refunds - Spent. Left out: "Self transfer / Card bill" (skip_totals) and failed + reversed
+ * payments (out_of_totals). Same rule as Insights (src/lib/insights.ts).
+ */
 export async function totals(from: number, to: number): Promise<Totals> {
   const r = await q1<{ spent: number; earned: number; refunds: number; count: number }>(
     `SELECT
-       COALESCE(SUM(CASE WHEN t.type='DEBIT' AND COALESCE(c.skip_totals,0)=0 THEN t.amount_paise END),0) AS spent,
-       COALESCE(SUM(CASE WHEN t.type='CREDIT' AND COALESCE(c.skip_totals,0)=0 THEN t.amount_paise END),0) AS earned,
-       COALESCE(SUM(CASE WHEN t.type='REFUND' AND COALESCE(c.skip_totals,0)=0 THEN t.amount_paise END),0) AS refunds,
+       COALESCE(SUM(CASE WHEN t.type='DEBIT' AND COALESCE(c.skip_totals,0)=0 AND t.out_of_totals IS NULL THEN t.amount_paise END),0) AS spent,
+       COALESCE(SUM(CASE WHEN t.type='CREDIT' AND COALESCE(c.skip_totals,0)=0 AND t.out_of_totals IS NULL THEN t.amount_paise END),0) AS earned,
+       COALESCE(SUM(CASE WHEN t.type='REFUND' AND COALESCE(c.skip_totals,0)=0 AND t.out_of_totals IS NULL THEN t.amount_paise END),0) AS refunds,
        COUNT(*) AS count
      FROM transactions t LEFT JOIN categories c ON c.id=t.category_id
      WHERE t.occurred_at BETWEEN ? AND ?`,

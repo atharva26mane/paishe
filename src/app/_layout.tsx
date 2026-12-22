@@ -31,6 +31,11 @@ function AppStack() {
         <Stack.Screen name="ai-paste" options={{ title: 'Paste AI reply' }} />
         <Stack.Screen name="report/[id]" options={{ title: 'AI report' }} />
         <Stack.Screen name="backup" options={{ title: 'Backup' }} />
+        <Stack.Screen name="history-scan" options={{ title: 'Scan old messages' }} />
+        <Stack.Screen name="insights" options={{ title: 'Insights' }} />
+        <Stack.Screen name="insights-list" options={{ title: 'Payments' }} />
+        <Stack.Screen name="name-categories" options={{ title: 'Category once per name' }} />
+        <Stack.Screen name="name-joins" options={{ title: 'Join names' }} />
       </Stack>
     </>
   );

@@ -23,3 +23,12 @@ export async function requestPostNotifications(): Promise<void> {
   const r = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
   if (r !== PermissionsAndroid.RESULTS.GRANTED) await PaisheNative.openSettings('notifications');
 }
+
+/** "Read SMS" for the one-time scan of old messages. Returns true if allowed. */
+export async function requestReadSms(): Promise<boolean> {
+  if (Platform.OS !== 'android') return false;
+  const r = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.READ_SMS);
+  if (r === PermissionsAndroid.RESULTS.GRANTED) return true;
+  await PaisheNative.openSettings('appInfo');
+  return false;
+}

@@ -49,12 +49,16 @@ export default function SettingsScreen() {
         <ListRow title="My own names" subtitle="To spot transfers to your own accounts" onPress={() => router.push('/own-names')} />
         <ListRow title="Pending payments" onPress={() => router.push('/pending')} />
         <ListRow title="Unrecognized messages" onPress={() => router.push('/unrecognized')} />
+        <ListRow title="Scan old messages" subtitle="Add past payments from your SMS inbox, with preview and undo" onPress={() => router.push('/history-scan')} />
       </Card>
 
       <Section title="Money" />
       <Card style={{ padding: 0, overflow: 'hidden' }}>
         <ListRow title="Categories & sources" subtitle="Add, rename, delete, reorder" onPress={() => router.push('/categories')} />
         <ListRow title="Money owed" subtitle="Friends owe you / you owe" onPress={() => router.push('/owed')} />
+        <ListRow title="Insights" subtitle="By name, month, category and bank" onPress={() => router.push('/insights')} />
+        <ListRow title="Category once per name" subtitle="Names with no category yet" onPress={() => router.push('/name-categories')} />
+        <ListRow title="Join names" subtitle="SWIGGY and Swiggy Ltd as one name (you confirm)" onPress={() => router.push('/name-joins')} />
       </Card>
 
       <Section title="Reminder for pending payments" />

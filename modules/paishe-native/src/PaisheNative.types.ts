@@ -10,6 +10,7 @@ export type RunResult = { lastId: number | null; changes: number };
 
 export type SetupStatus = {
   sms: boolean;
+  readSms: boolean;
   notificationAccess: boolean;
   overlay: boolean;
   postNotifications: boolean;
@@ -22,3 +23,25 @@ export type SetupStatus = {
 export type SimulateResult = { kind: string; txId: number | null; message: string };
 
 export type LaunchableApp = { packageName: string; label: string };
+
+export type ScanPreview = {
+  importId: number;
+  checked: number;
+  found: number;
+  newCount: number;
+  already: number;
+  notUnderstood: number;
+  personal: number;
+  from: number | null;
+  to: number | null;
+  spent: number;
+  earned: number;
+  refunds: number;
+  leftOut: number;
+};
+
+export type ImportResult = { imported: number; already: number; unrecognized: number; backupPath: string | null };
+
+export type UndoResult = { removed: number; kept: number; unrecognizedRemoved: number };
+
+export type JoinName = { key: string; name: string; count: number };

@@ -7,12 +7,23 @@ export const BACKUP_TABLES: Record<string, string[]> = {
   transactions: [
     'id', 'type', 'amount_paise', 'merchant', 'account_last4', 'upi_ref', 'balance_after_paise', 'raw_text', 'source',
     'sender', 'occurred_at', 'created_at', 'updated_at', 'category_id', 'need_want', 'note', 'status', 'suggested_role', 'reminded',
+    'merchant_raw', 'name_key', 'bank', 'import_id', 'sms_key', 'user_edited', 'category_by', 'out_of_totals',
   ],
   owed: ['id', 'direction', 'friend', 'amount_paise', 'paid_paise', 'note', 'created_at', 'settled_at', 'origin_tx_id'],
   owed_payments: ['id', 'owed_id', 'tx_id', 'amount_paise', 'created_at'],
-  unrecognized: ['id', 'raw_text', 'sender', 'source', 'received_at', 'status', 'tx_id'],
+  unrecognized: ['id', 'raw_text', 'sender', 'source', 'received_at', 'status', 'tx_id', 'import_id', 'sms_key', 'format_key', 'bank'],
   settings: ['key', 'value'],
   reports: ['id', 'period_from', 'period_to', 'pasted_at', 'raw_text', 'data_json'],
+  // SMS history scan (schema 2)
+  imports: [
+    'id', 'status', 'started_at', 'finished_at', 'imported_at', 'undone_at', 'total_estimate', 'cursor_date', 'cursor_id', 'checked',
+    'personal', 'ignored', 'known', 'new_count', 'already_count', 'unrec_count', 'kept_count', 'backup_path', 'error',
+  ],
+  scanned_sms: ['sms_key', 'import_id', 'kind', 'tx_id', 'unrec_id', 'created_at'],
+  name_joins: ['member_key', 'group_key', 'group_name', 'created_at'],
+  name_join_dismissed: ['id', 'created_at'],
+  name_rules: ['name_key', 'kind', 'category_id', 'skip', 'updated_at'],
+  unrec_formats: ['format_key', 'action', 'type', 'amount_index', 'created_at'],
 };
 
 export type Backup = {
@@ -66,7 +77,8 @@ export function readBackup(text: string, currentSchema: number): { backup: Backu
 export function restoreStatements(b: Backup): { sql: string; args: unknown[] }[] {
   const out: { sql: string; args: unknown[] }[] = [];
   for (const t of Object.keys(BACKUP_TABLES)) out.push({ sql: `DELETE FROM ${t}`, args: [] });
-  out.push({ sql: "DELETE FROM sqlite_sequence WHERE name IN ('categories','transactions','owed','owed_payments','unrecognized','reports')", args: [] });
+  out.push({ sql: 'DELETE FROM import_staging', args: [] });
+  out.push({ sql: "DELETE FROM sqlite_sequence WHERE name IN ('categories','transactions','owed','owed_payments','unrecognized','reports','imports')", args: [] });
   for (const [t, allowed] of Object.entries(BACKUP_TABLES)) {
     const rows = Array.isArray(b.tables[t]) ? b.tables[t] : [];
     for (const row of rows) {

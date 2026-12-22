@@ -5,7 +5,7 @@ import { AppState, View } from 'react-native';
 import { Btn, Card, Row, Screen, Section, T } from '../components/ui';
 import { getSetting, setSetting } from '../lib/db';
 import PaisheNative, { SetupStatus } from '../lib/native';
-import { getStatus, requestPostNotifications, requestSms } from '../lib/setup';
+import { getStatus, requestPostNotifications, requestReadSms, requestSms } from '../lib/setup';
 import { useTheme } from '../lib/theme';
 
 function Item({
@@ -131,6 +131,14 @@ export default function SetupScreen() {
         onPress={() => PaisheNative.openSettings('battery')}
       />
 
+      <Item
+        n={6}
+        ok={s.readSms}
+        title="Read old SMS (optional)"
+        why="Only for Scan old messages: reads your inbox once, offline. Live detection works without it."
+        action="Allow reading SMS"
+        onPress={() => requestReadSms().then(refresh)}
+      />
       <Section title={samsung ? 'Samsung phone: do this once' : 'Samsung phones only'} />
       <Card>
         <T bold>Keep Paishe awake</T>

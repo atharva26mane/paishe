@@ -27,12 +27,23 @@ export default function TxEdit() {
         <T sub size={13} style={{ marginTop: 4 }}>
           {[dayLabel(tx.occurred_at), time12(tx.occurred_at), tx.account_last4 ? `A/c ${tx.account_last4}` : null,
             tx.source === 'NOTIFICATION' ? 'UPI app' : tx.source === 'MANUAL' ? 'Cash/manual' : 'SMS',
-            tx.status === 'PENDING' ? 'Pending' : 'Done']
+            tx.bank && tx.source !== 'MANUAL' ? tx.bank : null,
+            tx.status === 'PENDING' ? 'Pending' : tx.status === 'IMPORTED' ? 'Imported' : 'Done']
             .filter(Boolean)
             .join(' · ')}
         </T>
         {tx.upi_ref ? <T sub size={12}>Ref {tx.upi_ref}</T> : null}
+        {tx.out_of_totals ? <T sub size={12}>Left out of totals: failed and reversed</T> : null}
+        {tx.merchant_raw && tx.merchant_raw !== tx.merchant ? <T sub size={12}>Name in the SMS: {tx.merchant_raw}</T> : null}
       </Card>
+      {tx.raw_text && tx.status === 'IMPORTED' ? (
+        <>
+          <Section title="Original message" />
+          <Card>
+            <T size={13} sub>{tx.raw_text}</T>
+          </Card>
+        </>
+      ) : null}
 
       <TxForm
         key={`${tx.id}-${tx.status}`}
@@ -64,7 +75,7 @@ export default function TxEdit() {
           ])
         }
       />
-      {tx.raw_text ? (
+      {tx.raw_text && tx.status !== 'IMPORTED' ? (
         <>
           <Section title="Original message" />
           <Card>

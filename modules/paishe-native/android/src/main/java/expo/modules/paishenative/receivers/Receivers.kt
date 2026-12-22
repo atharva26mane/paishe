@@ -9,6 +9,7 @@ import expo.modules.paishenative.core.Notifier
 import expo.modules.paishenative.core.Pipeline
 import expo.modules.paishenative.core.Reminders
 import expo.modules.paishenative.logic.Sources
+import expo.modules.paishenative.scan.ScanRunner
 
 /** Manifest receiver for SMS_RECEIVED. Works with the app closed. */
 class SmsReceiver : BroadcastReceiver() {
@@ -34,6 +35,7 @@ class SmsReceiver : BroadcastReceiver() {
     Pipeline.executor.execute {
       try {
         for ((from, body) in bySender) Pipeline.process(app, body.toString(), from, Sources.SMS, time)
+        ScanRunner.resume(app) // an unfinished old-messages scan continues
       } catch (t: Throwable) {
         Log.e("PaisheSms", "process failed", t)
       } finally {
@@ -86,6 +88,7 @@ class BootReceiver : BroadcastReceiver() {
       try {
         Notifier.ensureChannels(app)
         Reminders.reschedule(app)
+        ScanRunner.resume(app)
       } catch (t: Throwable) {
         Log.e("PaisheBoot", "failed", t)
       } finally {

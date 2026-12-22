@@ -5,7 +5,9 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
+import expo.modules.paishenative.logic.Banks
 import expo.modules.paishenative.logic.Dedupe
+import expo.modules.paishenative.logic.Formats
 import expo.modules.paishenative.logic.OwnNames
 import expo.modules.paishenative.logic.ParseResult
 import expo.modules.paishenative.logic.Roles
@@ -52,7 +54,14 @@ object Pipeline {
     val hash = Dedupe.messageHash(source, sender, text)
     if (!skipRepeatCheck && repo.isSeen(hash, now)) return Outcome("seen")
 
-    val outcome: Outcome = when (val r = TxParser.classify(text, sender, source, time)) {
+    var result = TxParser.classify(text, sender, source, time)
+    // A format the user fixed on the Unrecognized screen: read it the way they showed.
+    if (result == ParseResult.Unrecognized) {
+      val rule = repo.history.formatRule(Formats.key(Banks.fromSender(source, sender), text))
+      if (rule?.action == "IGNORE") result = ParseResult.Ignored("format")
+      if (rule?.action == "TX") repo.history.txFromFormat(text, sender, source, time, rule)?.let { result = ParseResult.Tx(it) }
+    }
+    val outcome: Outcome = when (val r = result) {
       is ParseResult.Ignored -> Outcome("ignored", detail = reasonText(r.reason))
       ParseResult.NotMoney -> Outcome("notmoney")
       ParseResult.Unrecognized -> {
@@ -125,6 +134,7 @@ object Pipeline {
     "future" -> "future or due payment, not done yet"
     "promo" -> "offer / promo / loan message"
     "balance" -> "balance only"
+    "format" -> "a message format you marked as not a payment"
     else -> r
   }
 

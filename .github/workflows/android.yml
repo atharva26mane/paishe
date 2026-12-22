@@ -55,7 +55,7 @@ jobs:
       - name: Expo prebuild
         run: npx expo prebuild --platform android --clean --no-install
 
-      - name: Kotlin unit tests (parser + dedupe, 60+ messages)
+      - name: Kotlin unit tests (parser, dedupe, SMS history scan on a fake 5,000-message inbox)
         working-directory: android
         run: ./gradlew :paishe-native:test --no-daemon
 
@@ -128,7 +128,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: bash scripts/e2e-popup.sh out/paishe.apk e2e
+          script: bash scripts/e2e-popup.sh out/paishe.apk e2e && bash scripts/e2e-history.sh e2e
       - uses: actions/upload-artifact@v4
         if: always()
         with:

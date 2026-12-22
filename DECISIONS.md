@@ -46,3 +46,19 @@ Small choices made while building, so nothing is a surprise later.
 - Need/Want moved above categories in the popup and the edit form: with 15 category chips it sat below the fold, Save failed silently (the error was at the bottom of the scroll), and payments stayed Pending.
 - The popup's error now sits right above Save; the missing field's label turns red.
 - The edit screen and manual add now need the same answers as the popup (his rule: category + Need/Want for debits). Pending rows say what is missing.
+
+## v0.6.0: scan old messages
+- **READ_SMS** is asked only when you tap "Scan old messages" (optional item 6 in the setup checklist). Live detection doesn't need it.
+- **Personal chats** = messages whose sender is a phone number (10+ digits). Banks send from names like VM-SBIUPI. These are never parsed or stored, not even in Unrecognized.
+- **Same SMS** = same sender + same time + same text (hashed into `scanned_sms`). A rescan skips every SMS it has seen, so it never adds twice.
+- **Already in Paishe**: the live duplicate rules (same ref + type, or SMS vs app alert within 3 minutes), plus "the live receiver saved this very SMS" (same text, amount and type within 36 hours). Matched payments are never changed.
+- **Two SMS for one payment inside the scan** (same ref + type) become one payment; the second text is added to its original message.
+- **Failed + reversed**: a refund with the same ref and amount as a payment marks both "left out of totals" (Home, Insights, preview).
+- **Self transfer**: a name in "My own names" gets the Self transfer / Card bill category on import (left out of totals).
+- **Status IMPORTED**: never reminded, never in Pending. Editing an imported payment keeps it Imported until it has its answers, then it is Done.
+- **Hand edits**: every save from the popup or edit screen marks the payment as edited by hand. Undo keeps those; category rules don't overwrite a category you picked (or one the AI reply set).
+- **Resume**: each batch of 200 messages is saved together with the scan position in one database transaction. A background job (no notification) restarts the scan if Android stops it; opening the app, a new SMS or a phone restart also continue it.
+- **Backup before import**: a copy of the database in Paishe's private folder (`files/backups`, last 3 kept). Never leaves the phone.
+- **Name key** = the cleaned name in lower case. "SWIGGY" and "Swiggy" are the same name; "Swiggy Ltd" is not until you join it.
+- **Unrecognized formats**: numbers and UPI IDs are blanked and unknown words become "*", so messages that differ only in amounts, names or dates share one format. A fix says which number is the amount and the type; "Not payments" ignores the format from then on.
+- **Schema 2**: the transactions table is rebuilt once (SQLite can't change a CHECK) to allow IMPORTED; all rows and ids are copied as they are.
