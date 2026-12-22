@@ -84,6 +84,19 @@ export default function SetupScreen() {
         <Btn title="Open Paishe App info" onPress={() => PaisheNative.openSettings('appInfo')} small style={{ marginTop: 8, alignSelf: 'flex-start' }} />
       </Card>
 
+      <Card>
+        <T bold>If Play Protect blocked the install</T>
+        <T size={14} style={{ marginTop: 4 }}>
+          Google blocks apps that read SMS or notifications when they are installed from a browser or file manager.
+          Paishe needs both, so every new APK can hit this. Two ways to install:
+        </T>
+        <T size={14} style={{ marginTop: 6 }}>
+          1. From a laptop with a USB cable: adb install -r paishe.apk (keeps your data).{'\n'}2. On the phone: Play Store →
+          your profile → Play Protect → ⚙ → turn off &quot;Scan apps with Play Protect&quot;, install the APK, then turn
+          it back on.
+        </T>
+      </Card>
+
       <Item n={1} ok={s.sms} title="SMS permission" why="To read bank SMS when money goes out or comes in." action="Allow SMS" onPress={() => requestSms().then(refresh)} />
       <Item
         n={2}

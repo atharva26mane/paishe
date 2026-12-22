@@ -38,3 +38,6 @@ Small choices made while building, so nothing is a surprise later.
 - **Backup** is one JSON file (`paishe-backup-YYYY-MM-DD.json`) with every table except the "seen messages" list, plus settings and the schema version, saved in a folder you pick (Storage Access Framework). Import shows N transactions and the date range, asks twice, then replaces everything in one database transaction (if anything fails, nothing changes). Only known columns are read from the file.
 - A backup from a newer Paishe (higher schema version) is refused with "update the app first".
 - **Theme**: System / Dark / Light, also used by the popup.
+
+## After v0.5.0
+- **Google Play Protect block** (seen on his S23 in India): Google blocks browser/file-manager installs of apps that ask for RECEIVE_SMS or notification-listener access. Both are the core of Paishe, so no app change can avoid it without losing detection. Install steps (adb, or pausing Play Protect scanning while installing) are in the setup checklist and README.
