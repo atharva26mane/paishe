@@ -1,0 +1,164 @@
+name: Android
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      emulator:
+        description: 'Also run the emulator popup test'
+        type: boolean
+        default: true
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  EXPO_NO_TELEMETRY: '1'
+  CI: 'true'
+
+jobs:
+  js:
+    name: Typecheck, lint, Jest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npx jest --ci
+
+  android:
+    name: Kotlin tests + release APK
+    needs: js
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npm ci
+      - name: Expo prebuild
+        run: npx expo prebuild --platform android --clean --no-install
+
+      - name: Kotlin unit tests (parser + dedupe, 60+ messages)
+        working-directory: android
+        run: ./gradlew :paishe-native:test --no-daemon
+
+      - name: Signing key from GitHub Secrets (if set up)
+        env:
+          KEYSTORE_B64: ${{ secrets.PAISHE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/paishe-release.jks"
+            echo "PAISHE_KEYSTORE_FILE=$RUNNER_TEMP/paishe-release.jks" >> "$GITHUB_ENV"
+            echo "SIGNED_WITH=release" >> "$GITHUB_ENV"
+            echo "Signing with the fixed Paishe release key."
+          else
+            echo "SIGNED_WITH=debug" >> "$GITHUB_ENV"
+            echo "::warning::PAISHE_KEYSTORE_BASE64 secret not set. APK is signed with the shared debug key. Run scripts/setup-signing-key once."
+          fi
+
+      - name: Build release APK
+        working-directory: android
+        env:
+          PAISHE_KEYSTORE_PASSWORD: ${{ secrets.PAISHE_KEYSTORE_PASSWORD }}
+          PAISHE_KEY_PASSWORD: ${{ secrets.PAISHE_KEY_PASSWORD }}
+          PAISHE_KEY_ALIAS: ${{ secrets.PAISHE_KEY_ALIAS }}
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: 'HARD RULE: no INTERNET permission in the final APK'
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)aapt2
+          "$AAPT2" dump permissions "$APK" | tee permissions.txt
+          if grep -q 'android.permission.INTERNET' permissions.txt; then
+            echo "::error::INTERNET permission found in the APK. Paishe must be 100% offline."
+            exit 1
+          fi
+          echo "OK: no INTERNET permission."
+          "$AAPT2" dump badging "$APK" | grep -E "^package:" | tee badging.txt
+          mkdir -p out
+          cp "$APK" out/paishe.apk
+          cp permissions.txt badging.txt out/
+          echo "$SIGNED_WITH" > out/signed-with.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paishe-apk
+          path: out/
+          retention-days: 14
+
+  emulator:
+    name: Emulator popup test (real SMS into a real Android)
+    needs: android
+    if: github.event_name == 'pull_request' || inputs.emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: paishe-apk
+          path: out
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run popup test on Android 14 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash scripts/e2e-popup.sh out/paishe.apk e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-screens
+          path: e2e/
+          retention-days: 14
+
+  release:
+    name: GitHub Release
+    needs: android
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: paishe-apk
+          path: out
+      - name: Create release with the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cp out/paishe.apk "out/paishe-${TAG}.apk"
+          NOTES="release-notes/${TAG}.md"
+          if [ -f "$NOTES" ]; then cp "$NOTES" /tmp/notes.md; else echo "Paishe ${TAG}" > /tmp/notes.md; fi
+          if [ "$(cat out/signed-with.txt)" != "release" ]; then
+            printf '\n\n> Signed with the shared test key (the one-time signing key is not set up yet). After the key is set up, uninstall this test version once before installing the next one.\n' >> /tmp/notes.md
+          fi
+          NOTES=/tmp/notes.md
+          gh release create "$TAG" "out/paishe-${TAG}.apk" --title "Paishe ${TAG}" --notes-file "$NOTES"

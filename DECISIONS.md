@@ -1,0 +1,26 @@
+# Paishe decisions
+
+Small choices made while building, so nothing is a surprise later.
+
+## Phase 1
+- **App id** `com.paishe.app`. Never change it (a new id = a new app, data not carried over).
+- **One SQLite engine.** The DB file is `filesDir/SQLite/paishe.db` (WAL), schema version in `PRAGMA user_version`, migrations run natively in `PaisheDb.kt` on first open. JS does **not** open the file with expo-sqlite: it calls `dbQuery` / `dbRun` / `dbBatch` on the native module. Reason: expo-sqlite ships its own SQLite copy; two copies inside one app process can't lock each other, so the popup saving while a screen saves could corrupt the file. Same file, same schema, one engine.
+- **Money is stored in paise** (integers), never floats.
+- **Manifest entries** (SMS receiver, boot receiver, etc.) live in the native module's own `AndroidManifest.xml`, which Android merges into the app automatically. A small config plugin (`plugins/withReleaseSigning.js`) only handles release signing.
+- **No INTERNET**: `android.blockedPermissions` + a CI step that reads the final APK with `aapt2 dump permissions` and fails if INTERNET is there.
+- **Cashback** is saved as a CREDIT with the "Cashback" source suggested.
+- **ATM withdrawals** are a DEBIT, counted as spent (his answer), with the new starter category **"Cash withdrawal"** preselected.
+- **"Self transfer / Card bill"** exists as a debit category *and* a credit source, and is left out of Spent / Earned / Kept (his answer). If the payee matches one of "My own names", the popup suggests it.
+- **Duplicates**: same UPI ref + same type = same payment. Same type + same amount within ±3 minutes = same payment **only if one came from SMS and the other from an app notification** and they don't carry two different refs. Two SMS for the same amount a minute apart stay two payments (two teas are two teas). An identical message seen again within 24 h is ignored.
+- **A refund keeps the original ref** (e.g. ICICI reversal), so the ref rule also needs the same type.
+- **ICICI "…; NAME credited"** = the payee was credited, so the payment is a DEBIT. The type comes from the verb attached to *my* account first ("Acct XX497 debited"), then from "credited to your A/c" style, then from app wording, then the earliest past-tense word.
+- **Amounts without Rs/INR/₹** (SBI "debited by 45.00") are read only right after debited/credited/… and must look like money (decimals, commas, or ≤ 6 digits), so phone numbers and refs are never amounts. Balance / available limit amounts are never the payment amount.
+- **Unrecognized**: money-looking but unclear messages go to the Unrecognized list. For app notifications only if they talk about a payment (paid/sent/received/…), so app adverts don't fill the list.
+- **Popup**: native overlay at the bottom of the screen. It doesn't take keyboard focus until you tap a text field; then it moves to the top (above the keyboard) and gets focus. Back / Save / Later give focus back. Untouched for 60 s = Later (stays Pending).
+- **Save rules** (his answer): debit needs category + Need/Want; "Self transfer / Card bill" doesn't need Need/Want. Credit/refund needs a source.
+- **Split** with several friends (his answer): equal share for you + each friend, amounts editable, friend amounts you type are kept when you add someone.
+- **Money owed both ways** (his answer): splits create "they owe me". "Friend paid back" (credit) settles what they owe, oldest first. "Sent to friend" (debit) can settle what *you* owe. "I owe" entries are added on the Money owed screen.
+- **Reminder** uses AlarmManager (fires even if the app was killed), a boot receiver puts it back after a restart. Each pending payment is reminded once, in one summary notification.
+- **Signing key**: this build environment can't write GitHub Secrets, so the key is made once by you with `scripts/setup-signing-key.sh` (or `.ps1` on Windows). You keep the file and password; the script uploads them to Secrets. Until then CI signs with the shared debug key and says so in the release notes.
+- **Notification "Answer"** shows the popup if "Display over other apps" is allowed, otherwise opens the app on that payment.
+- **minSdk 26** (Android 8). His phone is Android 16.
