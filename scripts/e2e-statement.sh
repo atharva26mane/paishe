@@ -45,6 +45,16 @@ PY
   echo "tapped #$1 at $xy"
   sleep 1
 }
+# Tap a button that may be below the fold: close the keyboard, then scroll down until it shows.
+tap_scroll() {
+  adb shell input keyevent 111 >/dev/null 2>&1 # ESC hides the keyboard
+  for _ in 1 2 3 4 5; do
+    tap "$1" && return 0
+    adb shell input swipe 160 520 160 140 300
+    sleep 1
+  done
+  return 1
+}
 fail() {
   echo "E2E STATEMENT FAIL: $*"
   echo "---- texts on screen ----"; ls -t "$OUT"/st-*.txt 2>/dev/null | head -1 | xargs -r cat
@@ -90,7 +100,7 @@ if adb shell "grep -rl test1234 /data/data/$PKG/ 2>/dev/null" | grep -q .; then 
 echo "OK: password not stored"
 adb shell "ls /data/data/$PKG/cache/statements/" | tee "$OUT/st-cache-before-cancel.txt"
 
-tap "Cancel"
+tap_scroll "Cancel"
 sleep 2
 LEFT=$(adb shell "ls /data/data/$PKG/cache/statements/ 2>/dev/null" | grep -c . || true)
 [ "$LEFT" -eq 0 ] || fail "Cancel left $LEFT copied statement file(s) behind"
