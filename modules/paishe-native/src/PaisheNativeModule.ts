@@ -18,6 +18,7 @@ declare class PaisheNativeModule extends NativeModule<PaisheNativeModuleEvents> 
   saveAnswer(id: number, json: string): Promise<boolean>;
   createManual(json: string): Promise<number>;
   deleteTx(id: number): Promise<boolean>;
+  convertUnrecognized(id: number, type: 'DEBIT' | 'CREDIT' | 'REFUND', amountPaise: number, merchant: string | null): Promise<number>;
   settle(direction: 'THEY_OWE' | 'I_OWE', friend: string, amountPaise: number): Promise<number>;
   simulate(text: string, kind: 'SMS' | 'NOTIFICATION', sender: string, skipRepeatCheck: boolean): Promise<SimulateResult>;
   showPopup(id: number): Promise<boolean>;

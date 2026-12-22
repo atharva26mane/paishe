@@ -43,7 +43,10 @@ object PopupController {
   fun enqueue(ctx: Context, txId: Long) {
     val app = ctx.applicationContext
     appCtx = app
-    if (!Settings.canDrawOverlays(app)) return
+    if (!Settings.canDrawOverlays(app)) {
+      Log.w(TAG, "no 'display over other apps' permission, popup skipped for #$txId")
+      return
+    }
     if (!queue.contains(txId)) queue.add(txId)
     if (root == null) {
       showWindow(app)
@@ -84,6 +87,7 @@ object PopupController {
     }
     try {
       w.addView(r, p)
+      Log.i(TAG, "popup shown for #${queue.firstOrNull()}")
     } catch (t: Throwable) {
       Log.e(TAG, "addView failed", t)
       root = null

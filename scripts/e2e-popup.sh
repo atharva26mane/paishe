@@ -45,7 +45,7 @@ sleep 4
 shot 03-after-otp-no-new-popup
 
 adb shell dumpsys notification --noredact | grep -A3 "pkg=$PKG" | head -60 > "$OUT/notifications.txt" || true
-adb logcat -d -s PaishePipeline:I PaishePopup:E PaisheSms:E AndroidRuntime:E > "$OUT/logcat.txt" || true
+adb logcat -d -s PaishePipeline:I PaishePopup:I PaisheSms:E AndroidRuntime:E > "$OUT/logcat.txt" || true
 echo "---- overlay window on screen ----"
 adb shell appops get $PKG SYSTEM_ALERT_WINDOW || true
 adb shell dumpsys window windows | grep -E "Window\{[0-9a-f]+ u0 Paishe\}" | head -3 || true
