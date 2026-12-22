@@ -4,7 +4,6 @@ on:
   pull_request:
   push:
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       emulator:
@@ -14,7 +13,8 @@ on:
 
 concurrency:
   group: android-${{ github.ref }}
-  cancel-in-progress: true
+  # never cancel a main build: each merge publishes its own release
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   EXPO_NO_TELEMETRY: '1'
@@ -139,7 +139,8 @@ jobs:
   release:
     name: GitHub Release
     needs: android
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Every merge to main publishes the APK as release v<package.json version> (if not published yet).
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -152,8 +153,9 @@ jobs:
       - name: Create release with the APK
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
         run: |
+          TAG="v$(node -p "require('./package.json').version")"
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "Release $TAG already exists, nothing to do."; exit 0; fi
           cp out/paishe.apk "out/paishe-${TAG}.apk"
           NOTES="release-notes/${TAG}.md"
           if [ -f "$NOTES" ]; then cp "$NOTES" /tmp/notes.md; else echo "Paishe ${TAG}" > /tmp/notes.md; fi
@@ -161,4 +163,4 @@ jobs:
             printf '\n\n> Signed with the shared test key (the one-time signing key is not set up yet). After the key is set up, uninstall this test version once before installing the next one.\n' >> /tmp/notes.md
           fi
           NOTES=/tmp/notes.md
-          gh release create "$TAG" "out/paishe-${TAG}.apk" --title "Paishe ${TAG}" --notes-file "$NOTES"
+          gh release create "$TAG" "out/paishe-${TAG}.apk" --title "Paishe ${TAG}" --notes-file "$NOTES" --target "$GITHUB_SHA"

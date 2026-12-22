@@ -37,6 +37,7 @@ shot 01-sbi-debit-popup-over-settings
 send 5557 "ICICI Bank Acct XX497 debited for Rs 500.00 on 20-Dec-26; XXXX XXXX credited. UPI:493299602039. Call 18002662 for dispute. SMS BLOCK 497 to 9215676766."
 sleep 6
 shot 02-second-payment-queued
+adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb pull /sdcard/ui.xml "$OUT/ui-popup.xml" >/dev/null 2>&1 || true
 
 send 5558 "456789 is your OTP for SBI UPI registration. Do not share it with anyone -SBI"
 sleep 4
@@ -44,8 +45,15 @@ shot 03-after-otp-no-new-popup
 
 adb shell dumpsys notification --noredact | grep -A3 "pkg=$PKG" | head -60 > "$OUT/notifications.txt" || true
 adb logcat -d -s PaishePipeline:I PaishePopup:E PaisheSms:E AndroidRuntime:E > "$OUT/logcat.txt" || true
-adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb pull /sdcard/ui.xml "$OUT/ui-popup.xml" >/dev/null 2>&1 || true
+echo "---- overlay window on screen ----"
+adb shell dumpsys window windows | grep -iE "Window\{.*Paishe|mOwnerUid.*TYPE_APPLICATION_OVERLAY|ty=APPLICATION_OVERLAY" | head -5 || true
+echo "---- texts visible in the popup ----"
+if [ -f "$OUT/ui-popup.xml" ]; then
+  grep -o 'text="[^"]*"' "$OUT/ui-popup.xml" | sed 's/text=//' | grep -v '""' | head -60
+fi
 echo "---- pipeline log ----"
 cat "$OUT/logcat.txt"
 grep -q "Saved as new payment" "$OUT/logcat.txt" || { echo "E2E FAIL: no payment saved from real SMS"; exit 1; }
+grep -q "paid to HungerBox" "$OUT/ui-popup.xml" || { echo "E2E FAIL: popup text not on screen"; exit 1; }
+grep -q "1 of 2" "$OUT/ui-popup.xml" || { echo "E2E FAIL: popup queue counter missing"; exit 1; }
 echo "E2E OK"
