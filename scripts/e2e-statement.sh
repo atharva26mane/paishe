@@ -45,7 +45,12 @@ PY
   echo "tapped #$1 at $xy"
   sleep 1
 }
-fail() { echo "E2E STATEMENT FAIL: $*"; adb logcat -d -s ReactNativeJS:V AndroidRuntime:E | tail -40; exit 1; }
+fail() {
+  echo "E2E STATEMENT FAIL: $*"
+  echo "---- texts on screen ----"; ls -t "$OUT"/st-*.txt 2>/dev/null | head -1 | xargs -r cat
+  adb logcat -d -s ReactNativeJS:V AndroidRuntime:E | tail -40
+  exit 1
+}
 has() { grep -qF "$2" "$OUT/$1.txt"; }
 
 adb shell am force-stop $PKG
@@ -65,7 +70,7 @@ has st-01-shared "This file has a password" || fail "the shared locked PDF did n
 
 tap_id statement-password || fail "no password box"
 adb shell input text nope1234
-tap "Open"
+adb shell input keyevent 66
 sleep 3
 dump st-02-wrong
 shot st-02-wrong-password
@@ -73,7 +78,7 @@ has st-02-wrong "That password did not open the file. Try again." || fail "a wro
 
 tap_id statement-password || fail "no password box after a wrong try"
 adb shell input text test1234
-tap "Open"
+adb shell input keyevent 66
 sleep 4
 dump st-03-open
 shot st-03-preview

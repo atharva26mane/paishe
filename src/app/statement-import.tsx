@@ -111,6 +111,8 @@ export default function StatementImportScreen() {
             autoCorrect={false}
             autoComplete="off"
             importantForAutofill="no"
+            returnKeyType="done"
+            onSubmitEditing={() => path && password && open(path, password)}
           />
           <Btn title="Open" primary onPress={() => path && open(path, password)} disabled={busy || !password} />
         </Card>
