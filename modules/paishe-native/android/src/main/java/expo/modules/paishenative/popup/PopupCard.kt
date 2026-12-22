@@ -54,6 +54,11 @@ class PopupCard(
 
   private class SplitRow(var name: String, var amount: String, var manual: Boolean)
 
+  private val errorView = ctx.label("", pal, 15f, bold = true, color = pal.danger).apply {
+    setPadding(0, ctx.dp(8), 0, 0)
+    visibility = View.GONE
+  }
+  private var showMissing = false
   private val counter: TextView
   private val body = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
   private val title: TextView
@@ -100,7 +105,8 @@ class PopupCard(
     save.lp(0, WRAP_CONTENT, 1f).also { it.leftMargin = ctx.dp(10) }
     buttons.addView(later)
     buttons.addView(save)
-    buttons.lp(MATCH_PARENT, WRAP_CONTENT, top = ctx.dp(10))
+    buttons.lp(MATCH_PARENT, WRAP_CONTENT, top = ctx.dp(8))
+    cardBox.addView(errorView)
     cardBox.addView(buttons)
 
     view = LinearLayout(ctx).apply {
@@ -199,9 +205,20 @@ class PopupCard(
       body.addView(ctx.label("Looks like your own account. Self transfer?", pal, 13f, color = pal.accent).apply { setPadding(0, ctx.dp(6), 0, 0) })
     }
 
-    // Category / source chips
     val isDebit = type == TxType.DEBIT
-    body.addView(ctx.label(if (isDebit) "Category" else "Source", pal, 13f, color = pal.sub).apply { setPadding(0, ctx.dp(10), 0, ctx.dp(4)) })
+    val missing = missingFields()
+
+    // Need / Want first (short, always visible without scrolling)
+    if (isDebit && selectedCat()?.skipTotals != true) {
+      body.addView(ctx.label("Need or want?", pal, 13f, color = if (showMissing && "needwant" in missing) pal.danger else pal.sub).apply { setPadding(0, ctx.dp(10), 0, ctx.dp(4)) })
+      val nw = FlowLayout(ctx)
+      nw.addView(ctx.chip("Need", pal, needWant == "NEED") { needWant = if (needWant == "NEED") null else "NEED"; errorText = null; rebuild() })
+      nw.addView(ctx.chip("Want", pal, needWant == "WANT") { needWant = if (needWant == "WANT") null else "WANT"; errorText = null; rebuild() })
+      body.addView(nw)
+    }
+
+    // Category / source chips
+    body.addView(ctx.label(if (isDebit) "Category" else "Source", pal, 13f, color = if (showMissing && "category" in missing) pal.danger else pal.sub).apply { setPadding(0, ctx.dp(10), 0, ctx.dp(4)) })
     val chips = FlowLayout(ctx)
     for (c in labelsFor(type)) {
       chips.addView(
@@ -217,13 +234,6 @@ class PopupCard(
 
     val cat = selectedCat()
     if (isDebit) {
-      if (cat?.skipTotals != true) {
-        body.addView(ctx.label("Need or want?", pal, 13f, color = pal.sub).apply { setPadding(0, ctx.dp(10), 0, ctx.dp(4)) })
-        val nw = FlowLayout(ctx)
-        nw.addView(ctx.chip("Need", pal, needWant == "NEED") { needWant = if (needWant == "NEED") null else "NEED"; errorText = null; rebuild() })
-        nw.addView(ctx.chip("Want", pal, needWant == "WANT") { needWant = if (needWant == "WANT") null else "WANT"; errorText = null; rebuild() })
-        body.addView(nw)
-      }
 
       if (cat?.role == Roles.SENT_TO_FRIEND && iOwe.isNotEmpty()) {
         body.addView(ctx.label("Paying back a friend you owe?", pal, 13f, color = pal.sub).apply { setPadding(0, ctx.dp(10), 0, ctx.dp(4)) })
@@ -270,7 +280,8 @@ class PopupCard(
     watch(noteField) { note = it }
     body.addView(noteField)
 
-    errorText?.let { body.addView(ctx.label(it, pal, 14f, bold = true, color = pal.danger).apply { setPadding(0, ctx.dp(8), 0, 0) }) }
+    errorView.text = errorText ?: ""
+    errorView.visibility = if (errorText == null) View.GONE else View.VISIBLE
   }
 
   private fun buildSplits() {
@@ -372,17 +383,30 @@ class PopupCard(
     }
   }
 
+  /** What still stops Save: "category" and/or "needwant". */
+  private fun missingFields(): Set<String> {
+    val out = mutableSetOf<String>()
+    val cat = selectedCat()
+    if (cat == null) out.add("category")
+    if (type == TxType.DEBIT && cat?.skipTotals != true && needWant == null) out.add("needwant")
+    return out
+  }
+
   private fun fail(msg: String) {
     errorText = msg
+    showMissing = true
+    android.util.Log.i("PaishePopup", "save blocked for #$txId: $msg")
     controller.setFocusable(false)
     rebuild()
   }
 
   private fun save() {
     val amount = currentAmount() ?: return fail("Enter a valid amount")
-    val cat = selectedCat()
-    if (cat == null) return fail(if (type == TxType.DEBIT) "Pick a category" else "Pick a source")
-    if (type == TxType.DEBIT && !cat.skipTotals && needWant == null) return fail("Pick Need or Want")
+    val missing = missingFields()
+    if ("category" in missing && "needwant" in missing) return fail("Pick Need or Want, and a category")
+    if ("category" in missing) return fail(if (type == TxType.DEBIT) "Pick a category" else "Pick a source")
+    if ("needwant" in missing) return fail("Pick Need or Want")
+    val cat = selectedCat()!!
     val splitList = mutableListOf<Split>()
     if (type == TxType.DEBIT && splitOn) {
       for (r in splits) {
@@ -408,6 +432,7 @@ class PopupCard(
     Pipeline.executor.execute {
       try {
         repo.saveAnswer(txId, answer, System.currentTimeMillis())
+        android.util.Log.i("PaishePopup", "saved #$txId as ${repo.getTx(txId)?.status}")
         Notifier.cancelPayment(app, txId)
         DataBus.changed("saved")
       } catch (t: Throwable) {

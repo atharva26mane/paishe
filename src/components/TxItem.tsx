@@ -11,7 +11,16 @@ import { T } from './ui';
 export function TxItem({ tx }: { tx: Tx }) {
   const { c } = useTheme();
   const sign = tx.type === 'DEBIT' ? '−' : '+';
-  const bits = [tx.category_name ?? 'No category', tx.need_want === 'NEED' ? 'Need' : tx.need_want === 'WANT' ? 'Want' : null, time12(tx.occurred_at)]
+  const missing: string[] = [];
+  if (tx.status === 'PENDING') {
+    if (!tx.category_name) missing.push(tx.type === 'DEBIT' ? 'category' : 'source');
+    if (tx.type === 'DEBIT' && !tx.need_want && !tx.category_skip) missing.push('Need/Want');
+  }
+  const bits = [
+    tx.category_name ?? (tx.type === 'DEBIT' ? 'No category' : 'No source'),
+    tx.need_want === 'NEED' ? 'Need' : tx.need_want === 'WANT' ? 'Want' : null,
+    time12(tx.occurred_at),
+  ]
     .filter(Boolean)
     .join(' · ');
   return (
@@ -33,6 +42,11 @@ export function TxItem({ tx }: { tx: Tx }) {
         <T sub size={13} numberOfLines={1}>
           {bits}
         </T>
+        {missing.length ? (
+          <T size={12} color={c.warnText} numberOfLines={1}>
+            Tap to add: {missing.join(' + ')}
+          </T>
+        ) : null}
       </View>
       <View style={{ alignItems: 'flex-end' }}>
         <T bold color={typeColor(c, tx.type)}>

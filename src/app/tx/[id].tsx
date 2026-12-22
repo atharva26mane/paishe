@@ -38,15 +38,12 @@ export default function TxEdit() {
         key={`${tx.id}-${tx.status}`}
         initial={tx}
         submitLabel="Save changes"
-        requireComplete={false}
+        requireComplete
         onSubmit={async (v) => {
           await PaisheNative.saveAnswer(tx.id, answerJson(v, { updateDetails: true }));
           router.back();
         }}
       />
-      <T sub size={12} style={{ marginTop: 6 }}>
-        It stays Pending until it has a category (and Need/Want for a debit).
-      </T>
 
       <Btn title="Answer in popup instead" onPress={() => PaisheNative.showPopup(tx.id)} style={{ marginTop: 12 }} />
       <Btn

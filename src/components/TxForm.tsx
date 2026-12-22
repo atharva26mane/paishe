@@ -173,6 +173,16 @@ export function TxForm({
         </View>
       </Row>
 
+      {type === 'DEBIT' && !cat?.skip_totals ? (
+        <>
+          <Section title="Need or want?" />
+          <Chips>
+            <Chip label="Need" selected={needWant === 'NEED'} onPress={() => setNeedWant(needWant === 'NEED' ? null : 'NEED')} />
+            <Chip label="Want" selected={needWant === 'WANT'} onPress={() => setNeedWant(needWant === 'WANT' ? null : 'WANT')} />
+          </Chips>
+        </>
+      ) : null}
+
       <Section title={type === 'DEBIT' ? 'Category' : 'Source'} />
       <Chips>
         {labels.map((x) => (
@@ -187,16 +197,6 @@ export function TxForm({
           />
         ))}
       </Chips>
-
-      {type === 'DEBIT' && !cat?.skip_totals ? (
-        <>
-          <Section title="Need or want?" />
-          <Chips>
-            <Chip label="Need" selected={needWant === 'NEED'} onPress={() => setNeedWant(needWant === 'NEED' ? null : 'NEED')} />
-            <Chip label="Want" selected={needWant === 'WANT'} onPress={() => setNeedWant(needWant === 'WANT' ? null : 'WANT')} />
-          </Chips>
-        </>
-      ) : null}
 
       {type === 'DEBIT' && cat?.role === 'SENT_TO_FRIEND' && iOwe.length ? (
         <>

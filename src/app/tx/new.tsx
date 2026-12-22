@@ -13,7 +13,7 @@ export default function NewTx() {
       </T>
       <TxForm
         submitLabel="Add payment"
-        requireComplete={false}
+        requireComplete
         onSubmit={async (v) => {
           await PaisheNative.createManual(answerJson(v));
           router.back();
