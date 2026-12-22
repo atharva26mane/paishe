@@ -145,7 +145,8 @@ echo "OK: Cancel deleted the copied file"
 adb shell am start -W -a android.intent.action.VIEW -d "paishe://statement-import" $PKG >/dev/null
 sleep 5
 tap_scroll "Undo this import" || fail "no Undo button for the import"
-tap "Undo" || fail "no Undo confirm"
+# Android shows dialog buttons in capitals
+{ tap "UNDO" || tap "Undo"; } || fail "no Undo confirm"
 sleep 2
 dump st-06-undone
 shot st-06-undone
