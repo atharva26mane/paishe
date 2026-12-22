@@ -63,6 +63,9 @@ Small choices made while building, so nothing is a surprise later.
 - **Unrecognized formats**: numbers and UPI IDs are blanked and unknown words become "*", so messages that differ only in amounts, names or dates share one format. A fix says which number is the amount and the type; "Not payments" ignores the format from then on.
 - **Schema 2**: the transactions table is rebuilt once (SQLite can't change a CHECK) to allow IMPORTED; all rows and ids are copied as they are.
 
+## v0.6.1
+- **Personal chats, live too** (his answer, Dec 22): an SMS whose sender is a phone number (10+ digits) is skipped by live detection as well, not saved, not shown, not put in Unrecognized. Only SMS: UPI app alerts are unchanged.
+
 ## Statement import (PhonePe / Google Pay)
 - Own native module **PaisheStatement** (`statement/` package) so it doesn't share files with the SMS history scan.
 - Two ways in: Settings → Import statement, and Android Share → Paishe (intent filter for PDF, CSV, Excel). A shared file is copied into the app's private cache at once (the share's read permission doesn't last) and deleted after Import or Cancel, or when the screen closes.

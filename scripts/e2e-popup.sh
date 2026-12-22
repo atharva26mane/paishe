@@ -51,6 +51,10 @@ sleep 6
 shot 02-second-payment-queued
 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb pull /sdcard/ui.xml "$OUT/ui-popup.xml" >/dev/null 2>&1 || true
 
+send 9876500001 "I paid Rs 500 for dinner, it was debited from my account. Send your half"
+sleep 4
+adb logcat -d -s PaishePipeline:I | grep -q "Ignored: personal chat" || { echo "E2E FAIL: an SMS from a phone number was not skipped"; adb logcat -d -s PaishePipeline:I | tail -5; exit 1; }
+echo "personal chat from a phone number: skipped"
 send 5558 "456789 is your OTP for SBI UPI registration. Do not share it with anyone -SBI"
 sleep 4
 shot 03-after-otp-no-new-popup

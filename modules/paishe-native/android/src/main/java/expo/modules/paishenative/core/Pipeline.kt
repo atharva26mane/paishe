@@ -8,6 +8,7 @@ import android.util.Log
 import expo.modules.paishenative.logic.Banks
 import expo.modules.paishenative.logic.Dedupe
 import expo.modules.paishenative.logic.Formats
+import expo.modules.paishenative.logic.History
 import expo.modules.paishenative.logic.OwnNames
 import expo.modules.paishenative.logic.ParseResult
 import expo.modules.paishenative.logic.Roles
@@ -51,6 +52,11 @@ object Pipeline {
     val ctx = context.applicationContext
     val repo = Repo(ctx)
     val now = System.currentTimeMillis()
+    // Personal chats (SMS from a phone number) are never read, live or in a scan (his choice, Dec 22).
+    if (source == Sources.SMS && History.isPersonal(sender)) {
+      Log.i(TAG, "SMS: Ignored: personal chat (sent from a phone number)")
+      return Outcome("ignored", detail = "personal chat (sent from a phone number)")
+    }
     val hash = Dedupe.messageHash(source, sender, text)
     if (!skipRepeatCheck && repo.isSeen(hash, now)) return Outcome("seen")
 
