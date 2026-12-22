@@ -51,7 +51,7 @@ fail() {
   adb logcat -d -s ReactNativeJS:V AndroidRuntime:E | tail -40
   exit 1
 }
-has() { grep -qF "$2" "$OUT/$1.txt"; }
+has() { grep -qiF "$2" "$OUT/$1.txt"; }  # section titles show in capitals
 
 adb shell am force-stop $PKG
 adb root >/dev/null 2>&1; adb wait-for-device; sleep 3
