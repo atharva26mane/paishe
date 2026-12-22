@@ -59,6 +59,11 @@ export default function SettingsScreen() {
         <ListRow title="Insights" subtitle="By name, month, category and bank" onPress={() => router.push('/insights')} />
         <ListRow title="Category once per name" subtitle="Names with no category yet" onPress={() => router.push('/name-categories')} />
         <ListRow title="Join names" subtitle="SWIGGY and Swiggy Ltd as one name (you confirm)" onPress={() => router.push('/name-joins')} />
+        <ListRow
+          title="Import statement"
+          subtitle="PhonePe or Google Pay file (PDF, Excel, CSV)"
+          onPress={() => router.push('/statement-import')}
+        />
       </Card>
 
       <Section title="Reminder for pending payments" />

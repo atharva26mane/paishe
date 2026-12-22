@@ -8,6 +8,8 @@ export const BACKUP_TABLES: Record<string, string[]> = {
     'id', 'type', 'amount_paise', 'merchant', 'account_last4', 'upi_ref', 'balance_after_paise', 'raw_text', 'source',
     'sender', 'occurred_at', 'created_at', 'updated_at', 'category_id', 'need_want', 'note', 'status', 'suggested_role', 'reminded',
     'merchant_raw', 'name_key', 'bank', 'import_id', 'sms_key', 'user_edited', 'category_by', 'out_of_totals',
+    // statement import (schema 3)
+    'txn_id', 'stmt_import_id',
   ],
   owed: ['id', 'direction', 'friend', 'amount_paise', 'paid_paise', 'note', 'created_at', 'settled_at', 'origin_tx_id'],
   owed_payments: ['id', 'owed_id', 'tx_id', 'amount_paise', 'created_at'],
@@ -24,6 +26,12 @@ export const BACKUP_TABLES: Record<string, string[]> = {
   name_join_dismissed: ['id', 'created_at'],
   name_rules: ['name_key', 'kind', 'category_id', 'skip', 'updated_at'],
   unrec_formats: ['format_key', 'action', 'type', 'amount_index', 'created_at'],
+  // PhonePe / Google Pay statement import (schema 3)
+  statement_imports: [
+    'id', 'app', 'status', 'imported_at', 'undone_at', 'from_time', 'to_time', 'found', 'new_count', 'already_count', 'filled_count',
+    'possible_added', 'possible_skipped', 'failed_count', 'unrec_count', 'kept_count', 'backup_path',
+  ],
+  statement_fills: ['id', 'import_id', 'tx_id', 'field', 'old_value', 'new_value'],
 };
 
 export type Backup = {
@@ -78,7 +86,7 @@ export function restoreStatements(b: Backup): { sql: string; args: unknown[] }[]
   const out: { sql: string; args: unknown[] }[] = [];
   for (const t of Object.keys(BACKUP_TABLES)) out.push({ sql: `DELETE FROM ${t}`, args: [] });
   out.push({ sql: 'DELETE FROM import_staging', args: [] });
-  out.push({ sql: "DELETE FROM sqlite_sequence WHERE name IN ('categories','transactions','owed','owed_payments','unrecognized','reports','imports')", args: [] });
+  out.push({ sql: "DELETE FROM sqlite_sequence WHERE name IN ('categories','transactions','owed','owed_payments','unrecognized','reports','imports','statement_imports','statement_fills')", args: [] });
   for (const [t, allowed] of Object.entries(BACKUP_TABLES)) {
     const rows = Array.isArray(b.tables[t]) ? b.tables[t] : [];
     for (const row of rows) {

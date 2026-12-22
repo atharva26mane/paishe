@@ -1,12 +1,31 @@
-import { Stack } from 'expo-router';
+import { router, Stack, useRootNavigationState } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React from 'react';
+import React, { useEffect } from 'react';
 
 import { LockGate } from '../components/LockGate';
+import { PaisheStatement } from '../lib/statement';
 import { ThemeProvider, useTheme } from '../lib/theme';
+
+/** Android Share → Paishe: open the statement import screen with the shared file. */
+function useSharedStatement() {
+  const ready = !!useRootNavigationState()?.key;
+  useEffect(() => {
+    if (!ready) return;
+    const openShared = () => {
+      const s = PaisheStatement.takeShared();
+      if (!s) return;
+      router.push({ pathname: '/statement-import', params: { ...(s.path ? { path: s.path } : {}), ...(s.error ? { error: s.error } : {}) } });
+    };
+    // Listen first, then look: the copy runs in the background and may finish in between.
+    const sub = PaisheStatement.addListener('onStatementShared', openShared);
+    openShared();
+    return () => sub.remove();
+  }, [ready]);
+}
 
 function AppStack() {
   const { c, dark } = useTheme();
+  useSharedStatement();
   return (
     <>
       <StatusBar style={dark ? 'light' : 'dark'} />
@@ -36,6 +55,7 @@ function AppStack() {
         <Stack.Screen name="insights-list" options={{ title: 'Payments' }} />
         <Stack.Screen name="name-categories" options={{ title: 'Category once per name' }} />
         <Stack.Screen name="name-joins" options={{ title: 'Join names' }} />
+        <Stack.Screen name="statement-import" options={{ title: 'Import statement' }} />
       </Stack>
     </>
   );

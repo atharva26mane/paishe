@@ -1,6 +1,11 @@
 {
-  "platforms": ["android"],
+  "platforms": [
+    "android"
+  ],
   "android": {
-    "modules": ["expo.modules.paishenative.PaisheNativeModule"]
+    "modules": [
+      "expo.modules.paishenative.PaisheNativeModule",
+      "expo.modules.paishenative.statement.PaisheStatementModule"
+    ]
   }
 }
