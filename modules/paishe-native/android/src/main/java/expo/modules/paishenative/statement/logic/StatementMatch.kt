@@ -39,6 +39,8 @@ data class StatementRow(
   val txnId: String?,
   val accountLast4: String?,
   val status: RowStatus = RowStatus.SUCCESS,
+  /** The row's original text from the file, kept as he saw it. */
+  val raw: String = "",
 )
 
 /** A transaction already in Paishe, with what the matcher needs. */
@@ -162,5 +164,49 @@ object StatementMatch {
     val letters = t.count { it.isLetter() }
     val digits = t.count { it.isDigit() }
     return letters < 3 || digits > letters
+  }
+}
+
+/** What the Preview screen shows before anything is saved. Kept = Earned + Refunds - Spent (new rows only). */
+data class StatementSummary(
+  val app: StatementApp,
+  val lines: Int,
+  val found: Int,
+  val fromTime: Long?,
+  val toTime: Long?,
+  val newCount: Int,
+  val alreadyInPaishe: Int,
+  val possibleDuplicates: Int,
+  val failedLeftOut: Int,
+  val repeatsInFile: Int,
+  val notUnderstood: Int,
+  val spentPaise: Long,
+  val earnedPaise: Long,
+  val refundsPaise: Long,
+  /** Already-saved payments that will get a missing detail (name, ref, account) from the file. */
+  val detailsToFill: Int,
+)
+
+object StatementSummaries {
+  fun of(read: StatementRead, matches: List<RowMatch>, lines: Int): StatementSummary {
+    val ok = read.rows.filter { it.status != RowStatus.FAILED }
+    val news = matches.filterIsInstance<RowMatch.New>().map { it.row }
+    return StatementSummary(
+      app = read.app,
+      lines = lines,
+      found = read.rows.size,
+      fromTime = ok.minOfOrNull { it.time },
+      toTime = ok.maxOfOrNull { it.time },
+      newCount = news.size,
+      alreadyInPaishe = matches.count { it is RowMatch.Same },
+      possibleDuplicates = matches.count { it is RowMatch.Possible },
+      failedLeftOut = matches.count { it is RowMatch.Failed },
+      repeatsInFile = matches.count { it is RowMatch.RepeatInFile },
+      notUnderstood = read.issues.size,
+      spentPaise = news.filter { it.type == TxType.DEBIT }.sumOf { it.amountPaise },
+      earnedPaise = news.filter { it.type == TxType.CREDIT }.sumOf { it.amountPaise },
+      refundsPaise = news.filter { it.type == TxType.REFUND }.sumOf { it.amountPaise },
+      detailsToFill = matches.count { it is RowMatch.Same && it.fills.isNotEmpty() },
+    )
   }
 }

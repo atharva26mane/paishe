@@ -3,7 +3,9 @@ import { router, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Btn, Card, Field, Screen, Section, T } from '../components/ui';
-import { openProblem, PaisheStatement, STATEMENT_MIME_TYPES, StatementOpenResult } from '../lib/statement';
+import { shortDate } from '../lib/dates';
+import { formatMoney } from '../lib/money';
+import { APP_NAME, openProblem, PaisheStatement, STATEMENT_MIME_TYPES, StatementOpenResult } from '../lib/statement';
 import { useTheme } from '../lib/theme';
 
 /**
@@ -125,16 +127,68 @@ export default function StatementImportScreen() {
         </Card>
       ) : null}
 
-      {opened ? (
-        <Card>
-          <T bold>File opened</T>
-          <T sub>
-            Read {opened.lines ?? 0} lines from this {opened.kind} file.
-          </T>
-        </Card>
-      ) : null}
+      {opened?.summary ? <Preview r={opened} /> : null}
 
       <Btn title="Cancel" onPress={cancel} style={{ marginTop: 6 }} />
     </Screen>
+  );
+}
+
+function Line({ label, value, strong }: { label: string; value: string | number; strong?: boolean }) {
+  return (
+    <T size={15} bold={strong} style={{ marginBottom: 4 }}>
+      {label}: {value}
+    </T>
+  );
+}
+
+/** What the file holds, before anything is saved. */
+function Preview({ r }: { r: StatementOpenResult }) {
+  const { c } = useTheme();
+  const s = r.summary!;
+  const kept = s.earnedPaise + s.refundsPaise - s.spentPaise;
+  return (
+    <>
+      <Section title={`${APP_NAME[s.app]} statement`} />
+      <Card>
+        <Line label="Payments found" value={s.found} strong />
+        {s.fromTime != null && s.toTime != null ? (
+          <Line label="Dates" value={`${shortDate(s.fromTime)} to ${shortDate(s.toTime)}`} />
+        ) : null}
+        <Line label="New, will be added" value={s.newCount} strong />
+        <Line label="Already in Paishe" value={s.alreadyInPaishe} />
+        {s.detailsToFill ? <Line label="Already in Paishe, missing details filled in" value={s.detailsToFill} /> : null}
+        <Line label="Possible duplicates (you decide)" value={s.possibleDuplicates} />
+        <Line label="Failed, left out" value={s.failedLeftOut} />
+        {s.repeatsInFile ? <Line label="Same payment twice in the file" value={s.repeatsInFile} /> : null}
+        <Line label="Not understood" value={s.notUnderstood} />
+      </Card>
+      <Card>
+        <T sub size={13} style={{ marginBottom: 6 }}>
+          New payments only
+        </T>
+        <Line label="Spent" value={formatMoney(s.spentPaise)} />
+        <Line label="Earned" value={formatMoney(s.earnedPaise)} />
+        <Line label="Refunds" value={formatMoney(s.refundsPaise)} />
+        <Line label="Kept" value={formatMoney(kept)} strong />
+      </Card>
+      {r.issues && r.issues.length ? (
+        <Card>
+          <T bold>Not understood</T>
+          <T sub size={13} style={{ marginBottom: 6 }}>
+            These lines look like payments, but Paishe couldn’t read them for sure. They won’t be added.
+          </T>
+          {r.issues.slice(0, 50).map((i) => (
+            <T key={`${i.page}-${i.line}`} size={13} style={{ marginBottom: 6 }} color={c.danger}>
+              Page {i.page}, line {i.line}: {i.reason}
+              {'\n'}
+              <T size={13} sub>
+                {i.text}
+              </T>
+            </T>
+          ))}
+        </Card>
+      ) : null}
+    </>
   );
 }

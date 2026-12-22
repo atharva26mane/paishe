@@ -7,9 +7,45 @@ export type StatementOpenStatus =
   | 'LOCKED_OFFICE'
   | 'NO_TEXT'
   | 'TOO_BIG'
+  | 'NOT_A_STATEMENT'
   | 'UNKNOWN';
 
-export type StatementOpenResult = { status: StatementOpenStatus; kind?: 'PDF' | 'XLSX' | 'CSV'; lines?: number };
+export type StatementSummary = {
+  app: 'PHONEPE' | 'GPAY';
+  found: number;
+  fromTime: number | null;
+  toTime: number | null;
+  newCount: number;
+  alreadyInPaishe: number;
+  possibleDuplicates: number;
+  failedLeftOut: number;
+  repeatsInFile: number;
+  notUnderstood: number;
+  spentPaise: number;
+  earnedPaise: number;
+  refundsPaise: number;
+  detailsToFill: number;
+};
+
+export type StatementIssue = { page: number; line: number; text: string; reason: string };
+
+export type StatementPossible = {
+  line: number;
+  type: 'DEBIT' | 'CREDIT' | 'REFUND';
+  amountPaise: number;
+  time: number;
+  name: string | null;
+  matchesTxId: number;
+};
+
+export type StatementOpenResult = {
+  status: StatementOpenStatus;
+  kind?: 'PDF' | 'XLSX' | 'CSV';
+  lines?: number;
+  summary?: StatementSummary;
+  issues?: StatementIssue[];
+  possible?: StatementPossible[];
+};
 
 export type SharedStatement = { path: string | null; error: 'TOO_BIG' | 'CANT_OPEN' | null };
 

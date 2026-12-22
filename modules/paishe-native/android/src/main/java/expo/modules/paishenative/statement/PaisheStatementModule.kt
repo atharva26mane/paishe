@@ -4,7 +4,14 @@ import android.content.Context
 import android.net.Uri
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.paishenative.core.PaisheDb
 import expo.modules.paishenative.statement.StatementFiles.ReadResult
+import expo.modules.paishenative.statement.logic.RowMatch
+import expo.modules.paishenative.statement.logic.StatementRead
+import expo.modules.paishenative.statement.logic.StatementReaders
+import expo.modules.paishenative.statement.logic.StatementRow
+import expo.modules.paishenative.statement.logic.StatementSummary
+import java.time.ZoneId
 
 /**
  * JS side of statement import (PhonePe / Google Pay). Separate from PaisheNative so the SMS
@@ -42,9 +49,24 @@ class PaisheStatementModule : Module() {
     AsyncFunction("open") { path: String, password: String? ->
       when (val r = StatementFiles.read(context, path, password)) {
         is ReadResult.Ok -> {
-          StatementSession.rows = r.rows
-          StatementSession.kind = r.kind
-          mapOf("status" to "OK", "kind" to r.kind.name, "lines" to r.rows.size)
+          val zone = ZoneId.systemDefault()
+          val read = StatementReaders.read(r.rows, zone)
+          if (read == null) {
+            StatementSession.clear()
+            mapOf("status" to "NOT_A_STATEMENT", "kind" to r.kind.name, "lines" to r.rows.size)
+          } else {
+            val (matches, summary) = StatementPreview.build(PaisheDb.get(context), read, r.rows.size, zone)
+            StatementSession.read = read
+            StatementSession.matches = matches
+            mapOf(
+              "status" to "OK",
+              "kind" to r.kind.name,
+              "lines" to r.rows.size,
+              "summary" to summaryMap(summary),
+              "issues" to read.issues.map { mapOf("page" to it.page, "line" to it.lineNo, "text" to it.text, "reason" to it.reason) },
+              "possible" to matches.filterIsInstance<RowMatch.Possible>().map { rowMap(it.row) + ("matchesTxId" to it.txId) },
+            )
+          }
         }
         ReadResult.NeedsPassword -> mapOf("status" to "NEEDS_PASSWORD")
         ReadResult.WrongPassword -> mapOf("status" to "WRONG_PASSWORD")
@@ -64,9 +86,34 @@ class PaisheStatementModule : Module() {
   }
 }
 
+private fun summaryMap(s: StatementSummary): Map<String, Any?> = mapOf(
+  "app" to s.app.name,
+  "found" to s.found,
+  "fromTime" to s.fromTime?.toDouble(),
+  "toTime" to s.toTime?.toDouble(),
+  "newCount" to s.newCount,
+  "alreadyInPaishe" to s.alreadyInPaishe,
+  "possibleDuplicates" to s.possibleDuplicates,
+  "failedLeftOut" to s.failedLeftOut,
+  "repeatsInFile" to s.repeatsInFile,
+  "notUnderstood" to s.notUnderstood,
+  "spentPaise" to s.spentPaise.toDouble(),
+  "earnedPaise" to s.earnedPaise.toDouble(),
+  "refundsPaise" to s.refundsPaise.toDouble(),
+  "detailsToFill" to s.detailsToFill,
+)
+
+private fun rowMap(r: StatementRow): Map<String, Any?> = mapOf(
+  "line" to r.lineNo,
+  "type" to r.type.name,
+  "amountPaise" to r.amountPaise.toDouble(),
+  "time" to r.time.toDouble(),
+  "name" to r.name,
+)
+
 /** What was read from the open file, kept in memory only until Import or Cancel. */
 object StatementSession {
-  @Volatile var rows: List<expo.modules.paishenative.statement.logic.TextRow> = emptyList()
-  @Volatile var kind: expo.modules.paishenative.statement.logic.FileKind? = null
-  fun clear() { rows = emptyList(); kind = null }
+  @Volatile var read: StatementRead? = null
+  @Volatile var matches: List<RowMatch> = emptyList()
+  fun clear() { read = null; matches = emptyList() }
 }
