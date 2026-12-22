@@ -32,28 +32,30 @@ notif_count() { adb shell dumpsys notification --noredact | grep -c "pkg=$PKG" |
 adb shell am force-stop $PKG
 adb root >/dev/null 2>&1; adb wait-for-device; sleep 3
 
-NOW=$(( $(date +%s) * 1000 ))
-DAY=86400000
-ins() { # address, body, days ago
-  local d=$(( NOW - $3 * DAY ))
-  adb shell "content insert --uri content://sms/inbox --bind address:s:$1 --bind 'body:s:$2' --bind date:l:$d --bind read:i:1" 2>&1
+# Fake old SMS go in through the emulator's modem, so the phone's Messages app stores them in the inbox.
+# Paishe is force-stopped first: a stopped app gets no SMS broadcast, so these never reach the live detection
+# (exactly like messages that came before Paishe was installed).
+ins() { # sender (emulator only takes digits), body
+  adb emu sms send "$1" "$2" >/dev/null
+  sleep 1
 }
 BEFORE=$(adb shell content query --uri content://sms/inbox --projection _id 2>/dev/null | grep -c "Row:" || true)
-ins VM-SBIUPI "Dear UPI user A/C X6337 debited by 120.00 on date 01Oct26 trf to SWIGGY Refno 700000000001 If not u? call-1800111109 for other services-18001234-SBI." 80
-ins VM-SBIUPI "Dear UPI user A/C X6337 debited by 89.00 on date 02Oct26 trf to Swiggy Ltd Refno 700000000002 If not u? call-1800111109 for other services-18001234-SBI." 79
-ins VM-SBIUPI "Dear UPI user A/C X6337 debited by 300.00 on date 05Oct26 trf to RAHUL SHARMA Refno 700000000003 If not u? call-1800111109 for other services-18001234-SBI." 76
-ins AD-ICICIB "ICICI Bank Acct XX497 debited for Rs 250.00 on 06-Oct-26; ZOMATO credited. UPI:700000000004. Call 18002662 for dispute. SMS BLOCK 497 to 9215676766." 75
-ins AD-ICICIB "Dear Customer, Acct XX497 is credited with Rs 250.00 on 06-Oct-26 as reversal of transaction with UPI:700000000004.-ICICI Bank." 75
-ins VM-HDFCBK "Update! INR 35,000.00 deposited in HDFC Bank A/c XX1234 on 01-OCT-26 for NEFT Cr-CITI0000001-ACME CORP-XXXX XXXX-CITIN52026100100001.Avl bal INR 52,340.20. Cheque deposits in A/C are subject to clearing" 81
-ins AD-SBIOTP "482913 is your OTP for SBI UPI registration. Do not share it with anyone -SBI" 70
-ins AD-ICICIB "XXXX XXXX has requested money of Rs 300.00 from you via UPI. Pay in iMobile." 69
-ins +919876500000 "I paid Rs 500 for dinner, it was debited from my account" 68
-ins VM-XYZBNK "XYZ Wallet XX88: INR 123.00 at SWIGGY on 21Oct. Bal INR 3000.00" 60
-ins VM-XYZBNK "XYZ Wallet XX88: INR 45.50 at DMART on 22Oct. Bal INR 2954.50" 59
+ins 5560 "Dear UPI user A/C X6337 debited by 120.00 on date 01Oct26 trf to SWIGGY Refno 700000000001 If not u? call-1800111109 for other services-18001234-SBI."
+ins 5560 "Dear UPI user A/C X6337 debited by 89.00 on date 02Oct26 trf to Swiggy Ltd Refno 700000000002 If not u? call-1800111109 for other services-18001234-SBI."
+ins 5560 "Dear UPI user A/C X6337 debited by 300.00 on date 05Oct26 trf to RAHUL SHARMA Refno 700000000003 If not u? call-1800111109 for other services-18001234-SBI."
+ins 5561 "ICICI Bank Acct XX497 debited for Rs 250.00 on 06-Oct-26; ZOMATO credited. UPI:700000000004. Call 18002662 for dispute. SMS BLOCK 497 to 9215676766."
+ins 5561 "Dear Customer, Acct XX497 is credited with Rs 250.00 on 06-Oct-26 as reversal of transaction with UPI:700000000004.-ICICI Bank."
+ins 5562 "Update! INR 35,000.00 deposited in HDFC Bank A/c XX1234 on 01-OCT-26 for NEFT Cr-CITI0000001-ACME CORP-XXXX XXXX-CITIN52026100100001.Avl bal INR 52,340.20. Cheque deposits in A/C are subject to clearing"
+ins 5563 "482913 is your OTP for SBI UPI registration. Do not share it with anyone -SBI"
+ins 5561 "XXXX XXXX has requested money of Rs 300.00 from you via UPI. Pay in iMobile."
+ins 9876500000 "I paid Rs 500 for dinner, it was debited from my account"
+ins 5564 "XYZ Wallet XX88: INR 123.00 at SWIGGY on 21Oct. Bal INR 3000.00"
+ins 5564 "XYZ Wallet XX88: INR 45.50 at DMART on 22Oct. Bal INR 2954.50"
+sleep 5
 AFTER=$(adb shell content query --uri content://sms/inbox --projection _id 2>/dev/null | grep -c "Row:" || true)
 echo "inbox: $BEFORE -> $AFTER messages"
 INSERTED=$(( AFTER - BEFORE ))
-[ "$INSERTED" -eq 11 ] || echo "WARN: could not put all 11 fake old SMS in the inbox ($INSERTED). Checks below are looser."
+[ "$INSERTED" -eq 11 ] || fail "only $INSERTED of the 11 fake old SMS reached the inbox"
 
 adb shell pm grant $PKG android.permission.READ_SMS || true
 N0=$(notif_count)
