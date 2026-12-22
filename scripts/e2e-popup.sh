@@ -9,6 +9,17 @@ mkdir -p "$OUT"
 
 shot() { adb exec-out screencap -p > "$OUT/$1.png"; echo "screenshot: $1"; }
 
+# Tap a button / chip by its text. The popup is an overlay window, so dump all windows when possible.
+tap() {
+  adb shell uiautomator dump --windows /sdcard/w.xml >/dev/null 2>&1 || adb shell uiautomator dump /sdcard/w.xml >/dev/null 2>&1
+  adb pull /sdcard/w.xml "$OUT/w.xml" >/dev/null 2>&1
+  local xy
+  xy=$(python3 "$(dirname "$0")/tap-text.py" "$OUT/w.xml" "$1") || { echo "tap: '$1' not found on screen"; return 1; }
+  adb shell input tap $xy
+  echo "tapped '$1' at $xy"
+  sleep 2
+}
+
 adb install -r -g "$APK"
 adb shell pm grant $PKG android.permission.RECEIVE_SMS || true
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS || true
@@ -44,6 +55,11 @@ send 5558 "456789 is your OTP for SBI UPI registration. Do not share it with any
 sleep 4
 shot 03-after-otp-no-new-popup
 
+# ---- Use the popup like a person: Save without answers, then answer and Save ----
+tap "Save" && shot 04-save-without-answers
+tap "Need" && tap "Food" && tap "Save" && shot 05-after-saving-first
+adb logcat -d -s PaishePopup:I | tail -20
+
 adb shell dumpsys notification --noredact | grep -A3 "pkg=$PKG" | head -60 > "$OUT/notifications.txt" || true
 adb logcat -d -s PaishePipeline:I PaishePopup:I PaisheSms:E AndroidRuntime:E > "$OUT/logcat.txt" || true
 echo "---- overlay window on screen ----"
@@ -56,6 +72,8 @@ fi
 echo "---- pipeline log ----"
 cat "$OUT/logcat.txt"
 grep -q "Saved as new payment" "$OUT/logcat.txt" || { echo "E2E FAIL: no payment saved from real SMS"; exit 1; }
+if grep -q "tapped 'Save'" "$OUT/run.txt" 2>/dev/null; then :; fi
+grep -q "saved #1 as DONE" "$OUT/logcat.txt" && echo "popup Save worked: #1 is DONE" || echo "WARN: popup save not confirmed in log"
 grep -q "paid to HungerBox" "$OUT/ui-popup.xml" && echo "popup text found in UI dump" || echo "note: popup text not in UI dump (overlay windows may not be dumped)"
 adb shell dumpsys window windows | grep -qE "Window\{[0-9a-f]+ u0 Paishe\}" || { echo "E2E FAIL: no Paishe overlay window on screen"; exit 1; }
 # Screenshot of the popup in the log, so it can be checked without downloading artifacts.
@@ -75,7 +93,7 @@ done
 adb logcat -d -s AndroidRuntime:E ReactNativeJS:E ReactNative:E > "$OUT/screen-errors.txt" || true
 echo "---- screen errors ----"; cat "$OUT/screen-errors.txt" | tail -40
 if grep -q "FATAL EXCEPTION" "$OUT/screen-errors.txt"; then echo "E2E FAIL: crash while opening screens"; exit 1; fi
-for s in screen-home screen-transactions screen-tx-1 screen-settings; do
+for s in 04-save-without-answers 05-after-saving-first screen-pending screen-transactions; do
   echo "----BEGIN $s PNG BASE64----"; base64 -w0 "$OUT/$s.png"; echo; echo "----END $s PNG BASE64----"
 done
 echo "E2E OK"

@@ -1,6 +1,6 @@
 {
   "name": "paishe",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "main": "expo-router/entry",
   "dependencies": {
     "expo": "~58.1.4",

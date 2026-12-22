@@ -41,3 +41,8 @@ Small choices made while building, so nothing is a surprise later.
 
 ## After v0.5.0
 - **Google Play Protect block** (seen on his S23 in India): Google blocks browser/file-manager installs of apps that ask for RECEIVE_SMS or notification-listener access. Both are the core of Paishe, so no app change can avoid it without losing detection. Install steps (adb, or pausing Play Protect scanning while installing) are in the setup checklist and README.
+
+## v0.5.2
+- Need/Want moved above categories in the popup and the edit form: with 15 category chips it sat below the fold, Save failed silently (the error was at the bottom of the scroll), and payments stayed Pending.
+- The popup's error now sits right above Save; the missing field's label turns red.
+- The edit screen and manual add now need the same answers as the popup (his rule: category + Need/Want for debits). Pending rows say what is missing.
