@@ -24,3 +24,11 @@ Small choices made while building, so nothing is a surprise later.
 - **Signing key**: this build environment can't write GitHub Secrets, so the key is made once by you with `scripts/setup-signing-key.sh` (or `.ps1` on Windows). You keep the file and password; the script uploads them to Secrets. Until then CI signs with the shared debug key and says so in the release notes.
 - **Notification "Answer"** shows the popup if "Display over other apps" is allowed, otherwise opens the app on that payment.
 - **minSdk 26** (Android 8). His phone is Android 16.
+
+## Phase 4
+- The copy adds an **"OPEN MONEY I OWE"** section and the reply format accepts optional **`IOWE|friend|number`** lines, because money owed goes both ways (his answer). OWED stays "owed to me".
+- The copy tells the AI to leave "Self transfer / Card bill" out of Spent and Earned (same rule as the app).
+- Pasting the copy itself by mistake is caught ("This is Paishe's copy for the AI, not the AI's reply").
+- A TX line whose name is a *source* for a debit (or a category for a credit) is a warning, not an "add new" offer.
+- Pending transactions that get a category from the AI stay Pending only if Need/Want is still missing (debits). "Self transfer / Card bill" needs no Need/Want.
+- Applying saves the report and the ticked category changes in one database transaction. The AI's totals are shown as the AI wrote them; Home always shows Paishe's own totals.

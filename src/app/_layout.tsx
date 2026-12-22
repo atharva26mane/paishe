@@ -26,6 +26,9 @@ function AppStack() {
         <Stack.Screen name="tx/new" options={{ title: 'Add payment' }} />
         <Stack.Screen name="categories" options={{ title: 'Categories & sources' }} />
         <Stack.Screen name="owed" options={{ title: 'Money owed' }} />
+        <Stack.Screen name="ai-copy" options={{ title: 'Copy for AI' }} />
+        <Stack.Screen name="ai-paste" options={{ title: 'Paste AI reply' }} />
+        <Stack.Screen name="report/[id]" options={{ title: 'AI report' }} />
       </Stack>
     </>
   );
