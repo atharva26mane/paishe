@@ -33,8 +33,11 @@ adb shell am force-stop $PKG
 adb root >/dev/null 2>&1; adb wait-for-device; sleep 3
 
 # Fake old SMS go in through the emulator's modem, so the phone's Messages app stores them in the inbox.
-# Paishe is force-stopped first: a stopped app gets no SMS broadcast, so these never reach the live detection
-# (exactly like messages that came before Paishe was installed).
+# Paishe's SMS receiver is switched off meanwhile (root on the emulator), so these never reach the live
+# detection: exactly like messages that came before Paishe was installed.
+RECEIVER=$PKG/expo.modules.paishenative.receivers.SmsReceiver
+adb shell pm disable "$RECEIVER" || fail "could not switch off the SMS receiver for the test"
+adb logcat -c
 ins() { # sender (emulator only takes digits), body
   adb emu sms send "$1" "$2" >/dev/null
   sleep 1
@@ -52,6 +55,10 @@ ins 9876500000 "I paid Rs 500 for dinner, it was debited from my account"
 ins 5564 "XYZ Wallet XX88: INR 123.00 at SWIGGY on 21Oct. Bal INR 3000.00"
 ins 5564 "XYZ Wallet XX88: INR 45.50 at DMART on 22Oct. Bal INR 2954.50"
 sleep 5
+adb shell pm enable "$RECEIVER" || fail "could not switch the SMS receiver back on"
+adb logcat -d -s PaishePipeline:I > "$OUT/history-send-log.txt" || true
+if grep -q "SMS:" "$OUT/history-send-log.txt"; then cat "$OUT/history-send-log.txt"; fail "the fake old SMS reached live detection"; fi
+adb shell am force-stop $PKG
 AFTER=$(adb shell content query --uri content://sms/inbox --projection _id 2>/dev/null | grep -c "Row:" || true)
 echo "inbox: $BEFORE -> $AFTER messages"
 INSERTED=$(( AFTER - BEFORE ))
