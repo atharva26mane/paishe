@@ -62,4 +62,20 @@ adb shell dumpsys window windows | grep -qE "Window\{[0-9a-f]+ u0 Paishe\}" || {
 echo "----BEGIN 02 PNG BASE64----"
 base64 -w0 "$OUT/02-second-payment-queued.png"; echo
 echo "----END 02 PNG BASE64----"
+
+# ---- Every screen opens without crashing (release build) ----
+adb logcat -c
+for r in "" transactions reports settings pending tx/1 tx/new setup owed categories watched-apps unrecognized own-names ai-copy ai-paste backup test-tools; do
+  name="screen-$(echo "${r:-home}" | tr '/' '-')"
+  adb shell am start -W -a android.intent.action.VIEW -d "paishe://$r" $PKG >/dev/null 2>&1
+  sleep 4
+  shot "$name"
+  adb shell pidof $PKG >/dev/null || { echo "E2E FAIL: app died on screen '$r'"; adb logcat -d -s AndroidRuntime:E ReactNativeJS:E | tail -40; exit 1; }
+done
+adb logcat -d -s AndroidRuntime:E ReactNativeJS:E ReactNative:E > "$OUT/screen-errors.txt" || true
+echo "---- screen errors ----"; cat "$OUT/screen-errors.txt" | tail -40
+if grep -q "FATAL EXCEPTION" "$OUT/screen-errors.txt"; then echo "E2E FAIL: crash while opening screens"; exit 1; fi
+for s in screen-home screen-transactions screen-tx-1 screen-settings; do
+  echo "----BEGIN $s PNG BASE64----"; base64 -w0 "$OUT/$s.png"; echo; echo "----END $s PNG BASE64----"
+done
 echo "E2E OK"

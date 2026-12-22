@@ -2,6 +2,7 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React from 'react';
 
+import { LockGate } from '../components/LockGate';
 import { ThemeProvider, useTheme } from '../lib/theme';
 
 function AppStack() {
@@ -29,6 +30,7 @@ function AppStack() {
         <Stack.Screen name="ai-copy" options={{ title: 'Copy for AI' }} />
         <Stack.Screen name="ai-paste" options={{ title: 'Paste AI reply' }} />
         <Stack.Screen name="report/[id]" options={{ title: 'AI report' }} />
+        <Stack.Screen name="backup" options={{ title: 'Backup' }} />
       </Stack>
     </>
   );
@@ -37,7 +39,9 @@ function AppStack() {
 export default function RootLayout() {
   return (
     <ThemeProvider>
-      <AppStack />
+      <LockGate>
+        <AppStack />
+      </LockGate>
     </ThemeProvider>
   );
 }
