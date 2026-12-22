@@ -102,6 +102,7 @@ export default function StatementImportScreen() {
             Paishe uses it only to open the file and never saves it.
           </T>
           <Field
+            testID="statement-password"
             label="File password"
             value={password}
             onChangeText={setPassword}

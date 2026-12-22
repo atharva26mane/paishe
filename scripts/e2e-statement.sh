@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Statement import end to end on the CI emulator (runs after the other e2e scripts, same phone):
+#  - shares a MADE-UP locked PhonePe-style PDF to Paishe (Android Share → Paishe)
+#  - the import screen asks for the password; a wrong one is refused, the right one opens it
+#  - the preview shows the 3 payments
+#  - the password is nowhere in the app's files, and Cancel deletes the copied file
+set -uo pipefail
+OUT="$1"
+PKG=com.paishe.app
+DIR="$(dirname "$0")"
+mkdir -p "$OUT"
+
+shot() { adb exec-out screencap -p > "$OUT/$1.png"; echo "screenshot: $1"; }
+dump() {
+  adb shell uiautomator dump /sdcard/s.xml >/dev/null 2>&1
+  adb pull /sdcard/s.xml "$OUT/$1.xml" >/dev/null 2>&1
+  grep -o 'text="[^"]*"' "$OUT/$1.xml" | sed 's/text=//' | grep -v '""' > "$OUT/$1.txt"
+}
+tap() {
+  adb shell uiautomator dump /sdcard/s.xml >/dev/null 2>&1
+  adb pull /sdcard/s.xml "$OUT/tap.xml" >/dev/null 2>&1
+  local xy
+  xy=$(python3 "$DIR/tap-text.py" "$OUT/tap.xml" "$1") || { echo "tap: '$1' not found on screen"; return 1; }
+  adb shell input tap $xy
+  echo "tapped '$1' at $xy"
+  sleep 2
+}
+# Tap a node by its resource-id (React Native testID).
+tap_id() {
+  adb shell uiautomator dump /sdcard/s.xml >/dev/null 2>&1
+  adb pull /sdcard/s.xml "$OUT/tap.xml" >/dev/null 2>&1
+  local xy
+  xy=$(python3 - "$OUT/tap.xml" "$1" <<'PY'
+import re, sys
+xml = open(sys.argv[1], encoding="utf-8", errors="ignore").read()
+for m in re.finditer(r'<node [^>]*>', xml):
+    n = m.group(0)
+    if re.search(r'resource-id="(?:[^"]*:id/)?%s"' % re.escape(sys.argv[2]), n):
+        x1, y1, x2, y2 = map(int, re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', n).groups())
+        print((x1 + x2) // 2, (y1 + y2) // 2); sys.exit(0)
+sys.exit(1)
+PY
+) || { echo "tap_id: '$1' not found on screen"; return 1; }
+  adb shell input tap $xy
+  echo "tapped #$1 at $xy"
+  sleep 1
+}
+fail() { echo "E2E STATEMENT FAIL: $*"; adb logcat -d -s ReactNativeJS:V AndroidRuntime:E | tail -40; exit 1; }
+has() { grep -qF "$2" "$OUT/$1.txt"; }
+
+adb shell am force-stop $PKG
+adb root >/dev/null 2>&1; adb wait-for-device; sleep 3
+
+# The app's own file, shared with a file:// link (the app may read its own files; no storage permission needed).
+APPDIR=/data/data/$PKG/files
+adb push "$DIR/e2e-fixtures/fake-phonepe-locked.pdf" /data/local/tmp/fake-statement.pdf >/dev/null
+adb shell "mkdir -p $APPDIR && cp /data/local/tmp/fake-statement.pdf $APPDIR/e2e-statement.pdf && chown \$(stat -c %u:%g /data/data/$PKG) $APPDIR/e2e-statement.pdf"
+adb logcat -c
+adb shell am start -a android.intent.action.SEND -t application/pdf \
+  --eu android.intent.extra.STREAM "file://$APPDIR/e2e-statement.pdf" -n $PKG/.MainActivity
+sleep 14
+dump st-01-shared
+shot st-01-asks-password
+has st-01-shared "This file has a password" || fail "the shared locked PDF did not ask for its password"
+
+tap_id statement-password || fail "no password box"
+adb shell input text nope1234
+tap "Open"
+sleep 3
+dump st-02-wrong
+shot st-02-wrong-password
+has st-02-wrong "That password did not open the file. Try again." || fail "a wrong password was not refused"
+
+tap_id statement-password || fail "no password box after a wrong try"
+adb shell input text test1234
+tap "Open"
+sleep 4
+dump st-03-open
+shot st-03-preview
+has st-03-open "PhonePe statement" || fail "the right password did not open the statement"
+has st-03-open "Payments found: 3" || fail "the preview did not find the 3 made-up payments"
+
+# The password must not be saved anywhere in the app's data.
+if adb shell "grep -rl test1234 /data/data/$PKG/ 2>/dev/null" | grep -q .; then fail "the password was found in the app's files"; fi
+echo "OK: password not stored"
+adb shell "ls /data/data/$PKG/cache/statements/" | tee "$OUT/st-cache-before-cancel.txt"
+
+tap "Cancel"
+sleep 2
+LEFT=$(adb shell "ls /data/data/$PKG/cache/statements/ 2>/dev/null" | grep -c . || true)
+[ "$LEFT" -eq 0 ] || fail "Cancel left $LEFT copied statement file(s) behind"
+echo "OK: Cancel deleted the copied file"
+adb shell rm -f $APPDIR/e2e-statement.pdf
+echo "E2E STATEMENT PASS"

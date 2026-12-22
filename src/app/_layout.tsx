@@ -16,8 +16,9 @@ function useSharedStatement() {
       if (!s) return;
       router.push({ pathname: '/statement-import', params: { ...(s.path ? { path: s.path } : {}), ...(s.error ? { error: s.error } : {}) } });
     };
-    openShared();
+    // Listen first, then look: the copy runs in the background and may finish in between.
     const sub = PaisheStatement.addListener('onStatementShared', openShared);
+    openShared();
     return () => sub.remove();
   }, [ready]);
 }
