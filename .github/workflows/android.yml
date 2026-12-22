@@ -57,7 +57,7 @@ jobs:
 
       - name: Kotlin unit tests (parser + dedupe, 60+ messages)
         working-directory: android
-        run: ./gradlew :paishe-native:testReleaseUnitTest --no-daemon
+        run: ./gradlew :paishe-native:test --no-daemon
 
       - name: Signing key from GitHub Secrets (if set up)
         env:
