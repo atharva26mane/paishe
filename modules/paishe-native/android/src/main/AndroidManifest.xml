@@ -2,6 +2,8 @@
 
   <!-- Detection -->
   <uses-permission android:name="android.permission.RECEIVE_SMS" />
+  <!-- "Scan old messages": read the inbox once (offline, nothing leaves the phone) -->
+  <uses-permission android:name="android.permission.READ_SMS" />
   <!-- Popup over other apps -->
   <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
   <!-- Payment + reminder notifications (Android 13+) -->
@@ -45,6 +47,12 @@
         <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
       </intent-filter>
     </receiver>
+
+    <!-- Keeps an old-messages scan going if the app is closed (shows nothing) -->
+    <service
+      android:name="expo.modules.paishenative.scan.ScanJobService"
+      android:exported="false"
+      android:permission="android.permission.BIND_JOB_SERVICE" />
 
     <!-- Reads GPay / PhonePe / WhatsApp payment notifications (only the apps in "Watched apps") -->
     <service

@@ -20,7 +20,10 @@ import expo.modules.paishenative.core.Pipeline
 import expo.modules.paishenative.core.Reminders
 import expo.modules.paishenative.core.Repo
 import expo.modules.paishenative.listener.PaisheNotificationListener
+import expo.modules.paishenative.history.Preview
 import expo.modules.paishenative.logic.Sources
+import expo.modules.paishenative.scan.LocalBackup
+import expo.modules.paishenative.scan.ScanRunner
 import expo.modules.paishenative.logic.TxType
 import org.json.JSONObject
 
@@ -131,8 +134,85 @@ class PaisheNativeModule : Module() {
         System.currentTimeMillis(),
       ) ?: throw IllegalArgumentException("Message not found")
       DataBus.changed("saved")
-      Pipeline.showPopup(context, txId)
+      // an old (imported) message becomes an Imported payment: no popup
+      if (Repo(context).getTx(txId)?.status == "PENDING") Pipeline.showPopup(context, txId)
       txId.toDouble()
+    }
+
+    // ---------------- SMS history scan (old messages: never popups, notifications or reminders) ----------------
+
+    AsyncFunction("scanStart") {
+      ScanRunner.start(context).toDouble()
+    }
+
+    AsyncFunction("scanResume") {
+      ScanRunner.resume(context)
+      ScanRunner.isRunning()
+    }
+
+    AsyncFunction("scanCancel") { importId: Double ->
+      ScanRunner.store(context).cancel(importId.toLong())
+      DataBus.changed("scan")
+      true
+    }
+
+    AsyncFunction("scanPreview") { importId: Double ->
+      previewMap(ScanRunner.store(context).preview(importId.toLong()))
+    }
+
+    AsyncFunction("scanImport") { importId: Double ->
+      val store = ScanRunner.store(context)
+      val path = LocalBackup.make(context, importId.toLong())
+      val r = store.commit(importId.toLong(), path)
+      DataBus.changed("import")
+      mapOf("imported" to r.imported.toDouble(), "already" to r.already.toDouble(), "unrecognized" to r.unrecognized.toDouble(), "backupPath" to path)
+    }
+
+    AsyncFunction("scanUndo") { importId: Double ->
+      val r = ScanRunner.store(context).undo(importId.toLong())
+      DataBus.changed("import")
+      mapOf("removed" to r.removed.toDouble(), "kept" to r.kept.toDouble(), "unrecognizedRemoved" to r.unrecognizedRemoved.toDouble())
+    }
+
+    // ---------------- names: category once per name, joins ----------------
+
+    AsyncFunction("nameRule") { nameKey: String, kind: String, categoryId: Double?, skip: Boolean ->
+      val n = ScanRunner.store(context).applyNameRule(nameKey, kind, categoryId?.toLong(), skip)
+      DataBus.changed("saved")
+      n.toDouble()
+    }
+
+    AsyncFunction("joinSuggestions") {
+      ScanRunner.store(context).joinSuggestions().map { g ->
+        g.map { mapOf("key" to it.key, "name" to it.name, "count" to it.count.toDouble()) }
+      }
+    }
+
+    AsyncFunction("joinNames") { keys: List<String>, mainKey: String, groupName: String ->
+      ScanRunner.store(context).joinNames(keys, mainKey, groupName)
+      DataBus.changed("names")
+      true
+    }
+
+    AsyncFunction("unjoinNames") { groupKey: String ->
+      ScanRunner.store(context).unjoin(groupKey)
+      DataBus.changed("names")
+      true
+    }
+
+    AsyncFunction("dismissJoin") { keys: List<String> ->
+      ScanRunner.store(context).dismissJoin(keys)
+      DataBus.changed("names")
+      true
+    }
+
+    // ---------------- Unrecognized: one fix per message format ----------------
+
+    AsyncFunction("fixFormat") { formatKey: String, action: String, type: String?, amountIndex: Double? ->
+      val n = ScanRunner.store(context).fixFormat(formatKey, action, type?.let { TxType.valueOf(it) }, amountIndex?.toInt())
+      DataBus.changed("saved")
+      Reminders.reschedule(context)
+      n.toDouble()
     }
 
     // ---------------- pipeline / popup ----------------
@@ -161,6 +241,7 @@ class PaisheNativeModule : Module() {
       val pm = ctx.getSystemService(PowerManager::class.java)
       mapOf(
         "sms" to (ctx.checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED),
+        "readSms" to (ctx.checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED),
         "notificationAccess" to isListenerEnabled(ctx),
         "overlay" to Settings.canDrawOverlays(ctx),
         "postNotifications" to (
@@ -234,6 +315,22 @@ class PaisheNativeModule : Module() {
         .map { mapOf("packageName" to it.first, "label" to it.second) }
     }
   }
+
+  private fun previewMap(p: Preview): Map<String, Any?> = mapOf(
+    "importId" to p.importId.toDouble(),
+    "checked" to p.checked.toDouble(),
+    "found" to p.found.toDouble(),
+    "newCount" to p.newCount.toDouble(),
+    "already" to p.already.toDouble(),
+    "notUnderstood" to p.notUnderstood.toDouble(),
+    "personal" to p.personal.toDouble(),
+    "from" to p.from?.toDouble(),
+    "to" to p.to?.toDouble(),
+    "spent" to p.spent.toDouble(),
+    "earned" to p.earned.toDouble(),
+    "refunds" to p.refunds.toDouble(),
+    "leftOut" to p.leftOut.toDouble(),
+  )
 
   private fun isListenerEnabled(ctx: Context): Boolean {
     val flat = Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners") ?: return false

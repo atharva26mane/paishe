@@ -396,6 +396,16 @@ object TxParser {
     return null
   }
 
+  /** Payee / payer for a message whose type is already known (used by Unrecognized format fixes). */
+  fun merchantFor(text: String, type: TxType): String? {
+    val norm = normalize(text)
+    return try {
+      findMerchant(norm, norm.lowercase(), type)
+    } catch (e: Exception) {
+      null
+    }
+  }
+
   private fun findMerchant(norm: String, lower: String, type: TxType): String? {
     return if (type == TxType.DEBIT) {
       first(norm, SBI_TRF_TO, ICICI_PAYEE, VPA, TO_VPA, UPI_PATH, PAID_TO)

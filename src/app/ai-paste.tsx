@@ -94,8 +94,8 @@ export default function AiPaste() {
         // Pending stays Pending only if Need/Want is still missing (debits).
         const complete = ch.tx.type === 'DEBIT' ? !!ch.tx.need_want || !!target.skip_totals : true;
         updates.push({
-          sql: 'UPDATE transactions SET category_id=?, status=?, updated_at=? WHERE id=?',
-          args: [target.id, complete ? 'DONE' : 'PENDING', Date.now(), ch.tx.id],
+          sql: "UPDATE transactions SET category_id=?, status=?, updated_at=?, category_by='AI' WHERE id=?",
+          args: [target.id, complete ? 'DONE' : ch.tx.status === 'IMPORTED' ? 'IMPORTED' : 'PENDING', Date.now(), ch.tx.id],
         });
         applied++;
       }

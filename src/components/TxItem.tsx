@@ -59,6 +59,10 @@ export function TxItem({ tx }: { tx: Tx }) {
               PENDING
             </T>
           </View>
+        ) : tx.status === 'IMPORTED' ? (
+          <T size={11} sub>
+            Imported
+          </T>
         ) : null}
       </View>
     </Pressable>
