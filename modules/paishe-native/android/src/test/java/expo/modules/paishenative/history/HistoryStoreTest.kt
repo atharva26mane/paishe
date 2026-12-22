@@ -160,6 +160,10 @@ class HistoryStoreTest {
     assertTrue(History.isPersonal("9123456789"))
     assertFalse(History.isPersonal("VM-SBIUPI"))
     assertFalse(History.isPersonal("5556"))
+    assertTrue(History.isPersonal("+91 98765 43210"))
+    assertTrue(History.isPersonal("09876543210"))
+    assertFalse(History.isPersonal("JD-HDFCBK-S"))
+    assertFalse(History.isPersonal(null))
   }
 
   @Test
