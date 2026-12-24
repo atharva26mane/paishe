@@ -197,6 +197,8 @@ def try_tap(where, ctl):
         time.sleep(2)
         ok = changed(before, raw())
     if not alive():
+        time.sleep(2)
+    if not alive():
         note(where, ctl['key'], 'CRASH')
         crash_report()
         return True
@@ -327,7 +329,10 @@ def open_popup(tx_id=2):
 
 
 def keyboard_top():
-    ys = [bounds(n)[1] for n in dump().iter('node') if 'inputmethod' in n.get('package', '') and bounds(n)[3] > bounds(n)[1]]
+    # the keyboard's window covers the whole screen: its top is the top of its highest key or button
+    ys = [bounds(n)[1] for n in dump().iter('node')
+          if 'inputmethod' in n.get('package', '') and (n.get('text') or n.get('content-desc'))
+          and 0 < bounds(n)[3] - bounds(n)[1] < H * 0.2 and bounds(n)[1] > H * 0.3]
     shown = 'mInputShown=true' in sh('dumpsys input_method')
     return (min(ys) if ys else None), shown
 
@@ -529,7 +534,7 @@ if OLD:
 
 # popup over another app: it must save and leave that app in front
 sh('input keyevent KEYCODE_HOME')
-sh('am start -W -a android.settings.SETTINGS')
+sh('am start -W -a android.intent.action.DIAL')  # not Settings: Android hides overlays there
 time.sleep(3)
 sh(f'am broadcast -a expo.modules.paishenative.ANSWER -n {PKG}/expo.modules.paishenative.receivers.ActionReceiver --el tx_id 2')
 time.sleep(2.5)
@@ -537,7 +542,7 @@ png('popup-over-settings')
 shown = find(dump(), 'Save') is not None
 tap_text('Later', 2)
 front = sh('dumpsys activity activities | grep -m1 ResumedActivity')
-note('popup-over-app', 'Later closes it and the app below stays', 'ok' if shown and find(dump(), 'Later') is None and 'settings' in front.lower() else f'FAILED (shown={shown}, front={front.strip()})')
+note('popup-over-app', 'Later closes it and the app below stays', 'ok' if shown and find(dump(), 'Later') is None and 'dialer' in front.lower() else f'FAILED (shown={shown}, front={front.strip()})')
 
 steps = [('popup', popup_checks)] + [(f'keyboard {r}', lambda r=r, o=o, b=b: keyboard_checks(r, o, b)) for r, o, b in KEYBOARD_SCREENS] + [(r or 'home', lambda r=r: crawl((r or 'home').replace('/', '-'), lambda page, r=r: goto(r, page))) for r in ROUTES] + [('flows', flows)]
 start = time.time()

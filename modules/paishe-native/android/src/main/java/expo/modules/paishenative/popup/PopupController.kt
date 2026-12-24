@@ -178,7 +178,12 @@ object PopupController {
       if (!asked && attempt < 10) {
         showKeyboard(v, attempt + 1)
       } else {
-        handler.postDelayed({ if (typingIn === v) card?.reveal(v) }, 250)
+        handler.postDelayed({
+          if (typingIn === v) {
+            imm?.showSoftInput(v, 0) // once more: right after the popup appears the first ask can be dropped
+            card?.reveal(v)
+          }
+        }, 300)
       }
     }, if (attempt == 0) 120L else 90L)
   }
