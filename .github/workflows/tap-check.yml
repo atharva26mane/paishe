@@ -1,0 +1,45 @@
+name: Tap check
+
+# Taps every control on every screen on an Android 16 emulator and lists the ones that do nothing.
+# Push to a tap-check* branch to run it against released APKs.
+on:
+  push:
+    branches: ['tap-check*']
+
+jobs:
+  tap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { apk: v0.7.0, look: normal, flags: '' }
+          - { apk: v0.8.0, look: normal, flags: '' }
+          - { apk: v0.8.0, look: large-dark, flags: '--font 1.3 --night' }
+    name: ${{ matrix.apk }} ${{ matrix.look }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the released APK
+        run: curl -fsSL -o app.apk "https://github.com/${{ github.repository }}/releases/download/${{ matrix.apk }}/paishe-${{ matrix.apk }}.apk"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Tap everything
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: python3 scripts/tap-check.py app.apk shots ${{ matrix.flags }}
+      - name: Screenshots into the log
+        if: always()
+        run: |
+          for f in shots/*.png; do
+            n=$(basename "$f" .png)
+            echo "----BEGIN $n PNG BASE64----"; base64 -w0 "$f"; echo; echo "----END $n PNG BASE64----"
+          done
