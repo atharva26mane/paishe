@@ -86,6 +86,8 @@ base64 -w0 "$OUT/02-second-payment-queued.png"; echo
 echo "----END 02 PNG BASE64----"
 
 # ---- Every screen opens without crashing (release build) ----
+# close the queued popup first, so the screenshots show the screens themselves
+tap "Later" || true
 adb logcat -c
 for r in "" transactions reports settings pending tx/1 tx/new setup owed categories watched-apps unrecognized own-names ai-copy ai-paste backup test-tools; do
   name="screen-$(echo "${r:-home}" | tr '/' '-')"
