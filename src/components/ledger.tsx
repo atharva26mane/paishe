@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { createContext, useContext, useRef } from 'react';
 import { Pressable, StyleProp, Text, TextInput, TextInputProps, View, ViewStyle } from 'react-native';
 
 import { Fonts, useTheme } from '../lib/theme';
@@ -59,25 +59,33 @@ export function RuleRow({ label, value, color, strong, last }: { label: string; 
   );
 }
 
+/** Lets a tap anywhere on a form row (label included) start typing in the row's input. */
+const RowInputRef = createContext<React.RefObject<TextInput | null> | null>(null);
+
 /** One ledger line of a form: label on the left, the value or an input on the right. */
 export function FormRow({ label, children, onPress, last }: { label: string; children: React.ReactNode; onPress?: () => void; last?: boolean }) {
   const { c } = useTheme();
+  const input = useRef<TextInput>(null);
   return (
     <Pressable
-      onPress={onPress}
-      disabled={!onPress}
-      style={{
+      // a row with an input is not one button: screen readers go to the input itself
+      accessible={!!onPress}
+      onPress={onPress ?? (() => input.current?.focus())}
+      style={({ pressed }) => ({
         flexDirection: 'row',
         alignItems: 'center',
         minHeight: 50,
         paddingHorizontal: 12,
         borderBottomWidth: last ? 0 : 1,
         borderBottomColor: c.border,
-      }}>
+        backgroundColor: pressed && onPress ? c.chip : 'transparent',
+      })}>
       <T sub size={13} style={{ width: 92 }}>
         {label}
       </T>
-      <View style={{ flex: 1 }}>{children}</View>
+      <View style={{ flex: 1 }}>
+        <RowInputRef.Provider value={input}>{children}</RowInputRef.Provider>
+      </View>
     </Pressable>
   );
 }
@@ -85,11 +93,14 @@ export function FormRow({ label, children, onPress, last }: { label: string; chi
 /** Text input that sits inside a FormRow without its own box. */
 export function RowInput({ mono, style, ...rest }: TextInputProps & { mono?: boolean }) {
   const { c } = useTheme();
+  const ref = useContext(RowInputRef);
   return (
     <TextInput
+      ref={ref}
       placeholderTextColor={c.sub}
       {...rest}
-      style={[{ color: c.text, fontSize: 15, padding: 0, fontFamily: mono ? Fonts.monoSemi : Fonts.semi }, style]}
+      // as tall as the row, so a tap just above or below the text still lands
+      style={[{ color: c.text, fontSize: 15, padding: 0, minHeight: 48, fontFamily: mono ? Fonts.monoSemi : Fonts.semi }, style]}
     />
   );
 }
@@ -107,7 +118,8 @@ export function NeedWantStamps({ value, onChange }: { value: 'NEED' | 'WANT' | n
             accessibilityRole="button"
             accessibilityState={{ selected: on }}
             onPress={() => onChange(on ? null : v)}
-            style={{
+            style={({ pressed }) => ({
+              opacity: pressed ? 0.6 : 1,
               flex: 1,
               minHeight: 48,
               alignItems: 'center',
@@ -117,7 +129,7 @@ export function NeedWantStamps({ value, onChange }: { value: 'NEED' | 'WANT' | n
               borderStyle: on ? 'solid' : 'dashed',
               borderColor: on ? c.accent : c.sub,
               backgroundColor: on ? c.accent : 'transparent',
-            }}>
+            })}>
             <Text style={{ color: on ? c.onAccent : c.text, fontFamily: Fonts.bold, fontSize: 15, letterSpacing: 1 }}>
               {v === 'NEED' ? 'NEED' : 'WANT'}
             </Text>
@@ -141,14 +153,15 @@ export function UnderlineTabs<K extends string>({ tabs, value, onChange }: { tab
             accessibilityRole="tab"
             accessibilityState={{ selected: on }}
             onPress={() => onChange(t.key)}
-            style={{
+            style={({ pressed }) => ({
+              opacity: pressed ? 0.6 : 1,
               flex: 1,
               minHeight: 42,
               alignItems: 'center',
               justifyContent: 'center',
               borderBottomWidth: 2,
               borderBottomColor: on ? c.accent : c.border,
-            }}>
+            })}>
             <T size={13} bold={on} sub={!on} numberOfLines={1}>
               {t.label}
             </T>

@@ -21,7 +21,8 @@ function CountBox({ label, value, onPress }: { label: string; value: number; onP
     <Pressable
       accessibilityRole="button"
       onPress={onPress}
-      style={{
+      style={({ pressed }) => ({
+        opacity: pressed ? 0.6 : 1,
         flex: 1,
         flexDirection: 'row',
         alignItems: 'center',
@@ -32,7 +33,7 @@ function CountBox({ label, value, onPress }: { label: string; value: number; onP
         backgroundColor: warn ? c.warnBg : c.card,
         borderWidth: 1,
         borderColor: warn ? c.warnBg : c.border,
-      }}>
+      })}>
       <T semi size={14} color={warn ? c.warnText : c.text}>
         {label}
       </T>
@@ -55,7 +56,8 @@ function TodayRow({ tx }: { tx: Tx }) {
   return (
     <Pressable
       onPress={() => router.push(`/tx/${tx.id}`)}
-      style={{
+      style={({ pressed }) => ({
+        opacity: pressed ? 0.6 : 1,
         flexDirection: 'row',
         alignItems: 'center',
         minHeight: 50,
@@ -63,7 +65,7 @@ function TodayRow({ tx }: { tx: Tx }) {
         borderBottomWidth: 1,
         borderBottomColor: c.border,
         backgroundColor: pending ? c.warnBg : c.card,
-      }}>
+      })}>
       <T mono sub size={11} style={{ width: 66 }}>
         {time12(tx.occurred_at)}
       </T>
@@ -120,7 +122,7 @@ export default function Home() {
           <Pressable
             accessibilityRole="button"
             onPress={() => router.push('/insights')}
-            style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderWidth: 1, borderColor: c.border, borderRadius: 4 }}>
+            style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1, minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderWidth: 1, borderColor: c.border, borderRadius: 4 })}>
             <T semi size={14} color={c.accent}>Insights</T>
           </Pressable>
         </Row>
@@ -166,7 +168,7 @@ export default function Home() {
         <Ledger>
           <Pressable
             onPress={() => router.push('/owed')}
-            style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', minHeight: 46, paddingHorizontal: 12, paddingVertical: 6 }}>
+            style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', minHeight: 46, paddingHorizontal: 12, paddingVertical: 6 })}>
             <Row style={{ gap: 6 }}>
               <T size={13.5}>Owed to you</T>
               <T mono semi size={13.5}>{formatMoney(data?.o.theyOwe ?? 0)}</T>

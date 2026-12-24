@@ -1,27 +1,60 @@
 name: Tap check
 
 # Taps every control on every screen on an Android 16 emulator and lists the ones that do nothing.
-# Push to a tap-check* branch to run it against released APKs.
+# Push to a tap-check* branch to run it against the app built from that branch,
+# including as an update installed over the last release with saved data in it.
 on:
   push:
     branches: ['tap-check*']
 
+env:
+  EXPO_NO_TELEMETRY: '1'
+  CI: 'true'
+
 jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npm ci
+      - run: npx expo prebuild --platform android --clean --no-install
+      - run: ./gradlew assembleRelease --no-daemon
+        working-directory: android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tap-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 3
+
   tap:
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { apk: v0.7.0, look: normal, flags: '' }
-          - { apk: v0.8.0, look: normal, flags: '' }
-          - { apk: v0.8.0, look: large-dark-3button, flags: '--font 1.3 --night --nav3' }
-    name: ${{ matrix.apk }} ${{ matrix.look }}
+          - { look: normal, flags: '' }
+          - { look: large-dark-3button, flags: '--font 1.3 --night --nav3' }
+          - { look: update-over-v0.8.0, flags: '--old old.apk' }
+    name: new build, ${{ matrix.look }}
     steps:
       - uses: actions/checkout@v4
-      - name: Get the released APK
-        run: curl -fsSL -o app.apk "https://github.com/${{ github.repository }}/releases/download/${{ matrix.apk }}/paishe-${{ matrix.apk }}.apk"
+      - uses: actions/download-artifact@v4
+        with:
+          name: tap-apk
+      - name: Get the last released APK
+        run: curl -fsSL -o old.apk "https://github.com/${{ github.repository }}/releases/download/v0.8.0/paishe-v0.8.0.apk"
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -35,7 +68,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: python3 scripts/tap-check.py app.apk shots ${{ matrix.flags }}
+          script: python3 scripts/tap-check.py app-release.apk shots ${{ matrix.flags }}
       - name: Screenshots into the log
         if: always()
         run: |

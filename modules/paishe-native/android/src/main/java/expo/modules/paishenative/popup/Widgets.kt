@@ -1,13 +1,16 @@
 package expo.modules.paishenative.popup
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
@@ -69,6 +72,12 @@ fun rounded(color: Int, radius: Float, stroke: Int? = null, strokeW: Int = 0): G
     if (stroke != null) setStroke(strokeW, stroke)
   }
 
+/** A ripple on top of the view, so every tap in the popup is seen to land. */
+fun TextView.showPress() {
+  val ink = (currentTextColor and 0x00FFFFFF) or 0x33000000
+  foreground = RippleDrawable(ColorStateList.valueOf(ink), null, ColorDrawable(Color.WHITE))
+}
+
 /** The same font files the screens use (assets/fonts). */
 object Fonts {
   private val cache = HashMap<String, Typeface>()
@@ -104,6 +113,7 @@ fun Context.chip(text: String, pal: Pal, selected: Boolean, onClick: () -> Unit)
     setTextColor(if (selected) pal.onAccent else pal.text)
     background = rounded(if (selected) pal.accent else pal.chip, dp(4).toFloat())
     isClickable = true
+    showPress()
     setOnClickListener { onClick() }
   }
 
@@ -118,6 +128,7 @@ fun Context.button(text: String, pal: Pal, primary: Boolean, onClick: () -> Unit
     setTextColor(if (primary) pal.onAccent else pal.text)
     background = rounded(if (primary) pal.accent else pal.chip, dp(4).toFloat())
     isClickable = true
+    showPress()
     setOnClickListener { onClick() }
   }
 
@@ -140,6 +151,7 @@ fun Context.stamp(text: String, pal: Pal, selected: Boolean, missing: Boolean, o
       else setStroke(dp(2), if (missing) pal.danger else pal.sub, dp(6).toFloat(), dp(4).toFloat())
     }
     isClickable = true
+    showPress()
     setOnClickListener { onClick() }
   }
 
@@ -157,6 +169,7 @@ fun Context.cell(text: String, pal: Pal, selected: Boolean, onClick: () -> Unit)
     setTextColor(if (selected) pal.card else pal.text)
     setBackgroundColor(if (selected) pal.text else pal.card)
     isClickable = true
+    showPress()
     setOnClickListener { onClick() }
   }
 
@@ -171,6 +184,7 @@ fun Context.link(text: String, pal: Pal, onClick: () -> Unit): TextView =
     minHeight = dp(44)
     setPadding(dp(4), dp(8), dp(4), dp(8))
     isClickable = true
+    showPress()
     setOnClickListener { onClick() }
   }
 
@@ -264,7 +278,14 @@ class FlowLayout(context: Context) : ViewGroup(context) {
 }
 
 /** ScrollView that never grows taller than [maxHeightPx]. */
-class MaxHeightScrollView(context: Context, private val maxHeightPx: Int) : ScrollView(context) {
+class MaxHeightScrollView(context: Context, maxHeightPx: Int) : ScrollView(context) {
+  var maxHeightPx: Int = maxHeightPx
+    set(value) {
+      if (field == value) return
+      field = value
+      requestLayout()
+    }
+
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
     super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxHeightPx, MeasureSpec.AT_MOST))
   }
