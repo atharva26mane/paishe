@@ -1,8 +1,14 @@
 package expo.modules.paishenative.popup
 
 import android.content.Context
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.text.Editable
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.TextWatcher
+import android.text.style.StyleSpan
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -25,6 +31,8 @@ import expo.modules.paishenative.logic.TxType
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private const val NOTE_TAG = "paishe-note"
 
 /** One payment card inside the overlay. Holds the answer state; rebuilds its body when a chip is tapped. */
 class PopupCard(
@@ -59,9 +67,10 @@ class PopupCard(
     visibility = View.GONE
   }
   private var showMissing = false
+  private var typeOpen = false
+  private var noteOpen = false
   private val counter: TextView
   private val body = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-  private val title: TextView
   val view: View
 
   init {
@@ -71,47 +80,51 @@ class PopupCard(
 
     val cardBox = LinearLayout(ctx).apply {
       orientation = LinearLayout.VERTICAL
-      setPadding(ctx.dp(14), ctx.dp(10), ctx.dp(14), ctx.dp(12))
-      background = rounded(pal.card, ctx.dp(14).toFloat(), pal.border, ctx.dp(1))
+      setPadding(ctx.dp(14), ctx.dp(6), ctx.dp(14), ctx.dp(12))
+      background = GradientDrawable().apply {
+        setColor(pal.card)
+        val r = ctx.dp(8).toFloat()
+        cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r)
+      }
       elevation = ctx.dp(8).toFloat()
     }
     val header = LinearLayout(ctx).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
     }
-    title = ctx.label("", pal, 18f, bold = true)
-    title.lp(0, WRAP_CONTENT, 1f)
-    header.addView(title)
-    val close = ctx.label("✕", pal, 20f, color = pal.sub).apply {
-      setPadding(ctx.dp(12), ctx.dp(4), ctx.dp(4), ctx.dp(4))
+    counter = ctx.label("", pal, 12f, color = pal.sub)
+    counter.lp(0, WRAP_CONTENT, 1f)
+    header.addView(counter)
+    val close = ctx.label("✕", pal, 18f, color = pal.text).apply {
+      gravity = Gravity.CENTER
+      minWidth = ctx.dp(44)
+      minHeight = ctx.dp(40)
       contentDescription = "Close"
       setOnClickListener { controller.later() }
     }
     header.addView(close)
     cardBox.addView(header)
 
-    counter = ctx.label("", pal, 13f, color = pal.sub)
-    cardBox.addView(counter)
-
-    val scroll = MaxHeightScrollView(ctx, (ctx.resources.displayMetrics.heightPixels * 0.5).toInt())
+    val scroll = MaxHeightScrollView(ctx, (ctx.resources.displayMetrics.heightPixels * 0.58).toInt())
     scroll.addView(body)
-    scroll.lp(MATCH_PARENT, WRAP_CONTENT, top = ctx.dp(6))
+    scroll.lp(MATCH_PARENT, WRAP_CONTENT)
     cardBox.addView(scroll)
 
     val buttons = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
     val later = ctx.button("Later", pal, primary = false) { controller.later() }
     later.lp(0, WRAP_CONTENT, 1f)
     val save = ctx.button("Save", pal, primary = true) { save() }
-    save.lp(0, WRAP_CONTENT, 1f).also { it.leftMargin = ctx.dp(10) }
+    save.lp(0, WRAP_CONTENT, 2f).also { it.leftMargin = ctx.dp(8) }
     buttons.addView(later)
     buttons.addView(save)
-    buttons.lp(MATCH_PARENT, WRAP_CONTENT, top = ctx.dp(8))
+    buttons.lp(MATCH_PARENT, WRAP_CONTENT, top = ctx.dp(6))
     cardBox.addView(errorView)
     cardBox.addView(buttons)
 
     view = LinearLayout(ctx).apply {
       orientation = LinearLayout.VERTICAL
       setPadding(ctx.dp(10), ctx.dp(4), ctx.dp(10), ctx.dp(4))
+      addView(TornEdge(ctx, pal.card).apply { elevation = ctx.dp(8).toFloat() }, LinearLayout.LayoutParams(MATCH_PARENT, ctx.dp(7)))
       addView(cardBox)
     }
     rebuild()
@@ -120,10 +133,9 @@ class PopupCard(
   fun setCounter(pos: Int, total: Int) {
     val time = SimpleDateFormat("d MMM, h:mm a", Locale.ENGLISH).format(Date(tx.occurredAt))
     val parts = mutableListOf<String>()
-    if (total > 1) parts.add("$pos of $total")
-    tx.accountLast4?.let { parts.add("A/c $it") }
-    parts.add(time)
+    if (total > 1) parts.add("Payment $pos of $total")
     parts.add(if (tx.source == "NOTIFICATION") "UPI app" else tx.source)
+    parts.add(time)
     counter.text = parts.joinToString(" · ")
   }
 
@@ -147,62 +159,139 @@ class PopupCard(
 
   private fun selectedCat(): Cat? = labelsFor(type).firstOrNull { it.id == categoryId }
 
-  private fun rebuild() {
-    val amt = currentAmount() ?: tx.amountPaise
-    title.text = Money.headline(type, amt, tx.merchant)
-    title.setTextColor(
+  private fun typeColour(): Int = when (type) {
+    TxType.DEBIT -> pal.debit
+    TxType.CREDIT -> pal.credit
+    TxType.REFUND -> pal.refund
+  }
+
+  private fun typeName(t: TxType) = when (t) {
+    TxType.DEBIT -> "Debit"
+    TxType.CREDIT -> "Credit"
+    TxType.REFUND -> "Refund"
+  }
+
+  /** "Paid to QuickCab · A/c 4821" with the name in bold. */
+  private fun whoLine(): CharSequence {
+    val who = tx.merchant?.trim()?.ifEmpty { null }
+    val out = SpannableStringBuilder()
+    out.append(
       when (type) {
-        TxType.DEBIT -> pal.debit
-        TxType.CREDIT -> pal.credit
-        TxType.REFUND -> pal.refund
+        TxType.DEBIT -> if (who == null) "Paid" else "Paid to "
+        TxType.CREDIT -> if (who == null) "Money in" else "Received from "
+        TxType.REFUND -> if (who == null) "Refund" else "Refund from "
       },
     )
-    body.removeAllViews()
+    if (who != null) {
+      val from = out.length
+      out.append(who)
+      out.setSpan(StyleSpan(Typeface.BOLD), from, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
+    tx.accountLast4?.let { out.append(" · A/c $it") }
+    return out
+  }
 
-    // Type (editable in case the parser got it wrong)
-    body.addView(ctx.label("Type", pal, 13f, color = pal.sub))
-    val typeRow = FlowLayout(ctx)
-    for ((t, name) in listOf(TxType.DEBIT to "Debit", TxType.CREDIT to "Credit", TxType.REFUND to "Refund")) {
-      typeRow.addView(
-        ctx.chip(name, pal, type == t) {
-          if (type != t) {
-            val wasDebit = type == TxType.DEBIT
-            type = t
-            if (wasDebit != (t == TxType.DEBIT)) {
-              categoryId = suggestedCategory(t)
-              settleFriend = null
-            }
-            if (t == TxType.REFUND && categoryId == null) categoryId = repo.categoryByRole("SOURCE", Roles.REFUND)?.id
+  private fun setType(t: TxType) {
+    typeOpen = false
+    if (type != t) {
+      val wasDebit = type == TxType.DEBIT
+      type = t
+      if (wasDebit != (t == TxType.DEBIT)) {
+        categoryId = suggestedCategory(t)
+        settleFriend = null
+      }
+      if (t == TxType.REFUND && categoryId == null) categoryId = repo.categoryByRole("SOURCE", Roles.REFUND)?.id
+    }
+    rebuild()
+  }
+
+  /** Category / source squares, three to a row, with ruled lines between them. */
+  private fun grid(cats: List<Cat>, missing: Boolean): View {
+    val line = ctx.dp(1)
+    val box = LinearLayout(ctx).apply {
+      orientation = LinearLayout.VERTICAL
+      setBackgroundColor(if (missing) pal.danger else pal.border)
+      setPadding(line, line, 0, 0)
+    }
+    for (row in cats.chunked(3)) {
+      val r = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+      for (i in 0 until 3) {
+        val c = row.getOrNull(i)
+        val cell: View = if (c == null) {
+          View(ctx).apply { setBackgroundColor(pal.card) }
+        } else {
+          ctx.cell(c.name, pal, c.id == categoryId) {
+            categoryId = if (categoryId == c.id) null else c.id
+            settleFriend = null
+            errorText = null
             rebuild()
           }
-        },
-      )
+        }
+        val lp = LinearLayout.LayoutParams(0, MATCH_PARENT, 1f)
+        lp.rightMargin = line
+        lp.bottomMargin = line
+        r.addView(cell, lp)
+      }
+      box.addView(r, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
-    body.addView(typeRow)
+    return box
+  }
 
-    // Amount (editable)
+  private fun rebuild() {
+    body.removeAllViews()
+
+    // Amount (editable) and type (in case the parser got it wrong)
     val amountRow = LinearLayout(ctx).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
     }
-    amountRow.addView(ctx.label("Amount ₹", pal, 15f))
-    val amountField = ctx.field("0", pal, number = true)
+    amountRow.addView(ctx.label("₹", pal, 30f, color = typeColour()).apply { typeface = Fonts.mono(ctx) })
+    val amountField = ctx.field("0", pal, number = true).apply {
+      typeface = Fonts.mono(ctx)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 32f)
+      setTextColor(typeColour())
+      background = null
+      setPadding(ctx.dp(2), 0, ctx.dp(2), 0)
+      minWidth = ctx.dp(44)
+      contentDescription = "Amount"
+    }
     amountField.setText(amountText)
-    amountField.lp(0, WRAP_CONTENT, 1f).also { it.leftMargin = ctx.dp(8) }
     watch(amountField) {
       amountText = it
-      val a = currentAmount()
-      if (a != null) {
-        title.text = Money.headline(type, a, tx.merchant)
-        rebalanceSplits(updateFields = true)
-      }
+      if (currentAmount() != null) rebalanceSplits(updateFields = true)
     }
-    amountRow.addView(amountField)
-    amountRow.lp(MATCH_PARENT, WRAP_CONTENT, top = ctx.dp(8))
+    amountRow.addView(amountField, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+    amountRow.addView(ctx.label("✎", pal, 18f, color = pal.sub).apply {
+      gravity = Gravity.CENTER
+      minWidth = ctx.dp(40)
+      minHeight = ctx.dp(44)
+      contentDescription = "Edit amount"
+      setOnClickListener { controller.focusField(amountField) }
+    })
+    amountRow.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+    amountRow.addView(ctx.label("${typeName(type)} ▾", pal, 13f, bold = true).apply {
+      gravity = Gravity.CENTER
+      minHeight = ctx.dp(40)
+      setPadding(ctx.dp(12), ctx.dp(6), ctx.dp(12), ctx.dp(6))
+      background = rounded(pal.card, ctx.dp(4).toFloat(), pal.border, ctx.dp(1))
+      setOnClickListener { typeOpen = !typeOpen; rebuild() }
+    })
+    amountRow.lp(MATCH_PARENT, WRAP_CONTENT)
     body.addView(amountRow)
 
+    if (typeOpen) {
+      val typeRow = FlowLayout(ctx)
+      for (t in listOf(TxType.DEBIT, TxType.CREDIT, TxType.REFUND)) {
+        typeRow.addView(ctx.chip(typeName(t), pal, type == t) { setType(t) })
+      }
+      typeRow.setPadding(0, ctx.dp(4), 0, ctx.dp(4))
+      body.addView(typeRow)
+    }
+
+    body.addView(ctx.label(whoLine(), pal, 14f))
+
     if (tx.suggestedRole == Roles.SELF_TRANSFER) {
-      body.addView(ctx.label("Looks like your own account. Self transfer?", pal, 13f, color = pal.accent).apply { setPadding(0, ctx.dp(6), 0, 0) })
+      body.addView(ctx.label("Looks like your own account. Self transfer?", pal, 13f, color = pal.accent).apply { setPadding(0, ctx.dp(4), 0, 0) })
     }
 
     val isDebit = type == TxType.DEBIT
@@ -210,31 +299,28 @@ class PopupCard(
 
     // Need / Want first (short, always visible without scrolling)
     if (isDebit && selectedCat()?.skipTotals != true) {
-      body.addView(ctx.label("Need or want?", pal, 13f, color = if (showMissing && "needwant" in missing) pal.danger else pal.sub).apply { setPadding(0, ctx.dp(10), 0, ctx.dp(4)) })
-      val nw = FlowLayout(ctx)
-      nw.addView(ctx.chip("Need", pal, needWant == "NEED") { needWant = if (needWant == "NEED") null else "NEED"; errorText = null; rebuild() })
-      nw.addView(ctx.chip("Want", pal, needWant == "WANT") { needWant = if (needWant == "WANT") null else "WANT"; errorText = null; rebuild() })
+      val red = showMissing && "needwant" in missing
+      val nw = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+      for ((value, name) in listOf("NEED" to "Need", "WANT" to "Want")) {
+        val b = ctx.stamp(name, pal, needWant == value, red) {
+          needWant = if (needWant == value) null else value
+          errorText = null
+          rebuild()
+        }
+        b.lp(0, WRAP_CONTENT, 1f).also { if (value == "WANT") it.leftMargin = ctx.dp(8) }
+        nw.addView(b)
+      }
+      nw.lp(MATCH_PARENT, WRAP_CONTENT, top = ctx.dp(8))
       body.addView(nw)
     }
 
-    // Category / source chips
-    body.addView(ctx.label(if (isDebit) "Category" else "Source", pal, 13f, color = if (showMissing && "category" in missing) pal.danger else pal.sub).apply { setPadding(0, ctx.dp(10), 0, ctx.dp(4)) })
-    val chips = FlowLayout(ctx)
-    for (c in labelsFor(type)) {
-      chips.addView(
-        ctx.chip(c.name, pal, c.id == categoryId) {
-          categoryId = if (categoryId == c.id) null else c.id
-          settleFriend = null
-          errorText = null
-          rebuild()
-        },
-      )
-    }
-    body.addView(chips)
+    // Category / source grid
+    val red = showMissing && "category" in missing
+    body.addView(ctx.label(if (isDebit) "Category" else "Source", pal, 12f, color = if (red) pal.danger else pal.sub).apply { setPadding(0, ctx.dp(8), 0, ctx.dp(4)) })
+    body.addView(grid(labelsFor(type), red).apply { lp(MATCH_PARENT, WRAP_CONTENT) })
 
     val cat = selectedCat()
     if (isDebit) {
-
       if (cat?.role == Roles.SENT_TO_FRIEND && iOwe.isNotEmpty()) {
         body.addView(ctx.label("Paying back a friend you owe?", pal, 13f, color = pal.sub).apply { setPadding(0, ctx.dp(10), 0, ctx.dp(4)) })
         val f = FlowLayout(ctx)
@@ -246,21 +332,6 @@ class PopupCard(
         }
         body.addView(f)
       }
-
-      // Split
-      val splitChip = FlowLayout(ctx)
-      splitChip.addView(
-        ctx.chip(if (splitOn) "Split: ON" else "Split with friends", pal, splitOn) {
-          splitOn = !splitOn
-          if (splitOn && splits.isEmpty()) splits.add(SplitRow("", "", false))
-          rebalanceSplits(updateFields = false)
-          errorText = null
-          rebuild()
-        },
-      )
-      splitChip.setPadding(0, ctx.dp(10), 0, 0)
-      body.addView(splitChip)
-      if (splitOn) buildSplits()
     } else if (cat?.role == Roles.FRIEND_PAID_BACK) {
       body.addView(ctx.label(if (theyOwe.isEmpty()) "Nobody owes you right now." else "Who paid you back?", pal, 13f, color = pal.sub).apply { setPadding(0, ctx.dp(10), 0, ctx.dp(4)) })
       val f = FlowLayout(ctx)
@@ -273,12 +344,41 @@ class PopupCard(
       body.addView(f)
     }
 
-    // Note
-    val noteField = ctx.field("Note (optional)", pal, number = false)
-    noteField.setText(note)
-    noteField.lp(MATCH_PARENT, WRAP_CONTENT, top = ctx.dp(10))
-    watch(noteField) { note = it }
-    body.addView(noteField)
+    // Links: split (debits) and note
+    val showNote = noteOpen || note.isNotEmpty()
+    val links = LinearLayout(ctx).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
+    }
+    if (isDebit) {
+      links.addView(ctx.link(if (splitOn) "Split: ON" else "Split with friends", pal) {
+        splitOn = !splitOn
+        if (splitOn && splits.isEmpty()) splits.add(SplitRow("", "", false))
+        rebalanceSplits(updateFields = false)
+        errorText = null
+        rebuild()
+      })
+    }
+    links.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+    if (!showNote) {
+      links.addView(ctx.link("Add note", pal) {
+        noteOpen = true
+        rebuild()
+        body.post { (body.findViewWithTag<View>(NOTE_TAG))?.let { controller.focusField(it) } }
+      })
+    }
+    links.lp(MATCH_PARENT, WRAP_CONTENT, top = ctx.dp(2))
+    body.addView(links)
+    if (isDebit && splitOn) buildSplits()
+
+    if (showNote) {
+      val noteField = ctx.field("Note (optional)", pal, number = false)
+      noteField.tag = NOTE_TAG
+      noteField.setText(note)
+      noteField.lp(MATCH_PARENT, WRAP_CONTENT, top = ctx.dp(8))
+      watch(noteField) { note = it }
+      body.addView(noteField)
+    }
 
     errorView.text = errorText ?: ""
     errorView.visibility = if (errorText == null) View.GONE else View.VISIBLE

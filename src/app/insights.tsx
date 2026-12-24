@@ -2,9 +2,10 @@ import { router } from 'expo-router';
 import React, { useMemo, useState } from 'react';
 import { Pressable, View } from 'react-native';
 
+import { Ledger, UnderlineTabs } from '../components/ledger';
 import { Card, Chip, Chips, Field, Row, Screen, T } from '../components/ui';
 import { endOfDay, parseYmd, ymd } from '../lib/dates';
-import { buildInsights, GroupRow, Sort, Stats, View as InsightView } from '../lib/insights';
+import { buildInsights, GroupRow, Sort, View as InsightView } from '../lib/insights';
 import { loadInsightTxs } from '../lib/insightsData';
 import { formatMoney } from '../lib/money';
 import { useTheme } from '../lib/theme';
@@ -52,26 +53,45 @@ function periodRange(p: Period, from: string, to: string): { from: number; to: n
   }
 }
 
-function Money({ label, v, color }: { label: string; v: number; color?: string }) {
-  return (
-    <View style={{ flex: 1 }}>
-      <T sub size={12}>{label}</T>
-      <T bold size={14} color={color}>{formatMoney(v)}</T>
-    </View>
-  );
-}
+const HEAD: Record<InsightView, string> = { name: 'Name', month: 'Month', category: 'Category', bank: 'Bank' };
+const SHARE_COL = 48;
+const SPENT_COL = 96;
 
-function StatRow({ s, showKept }: { s: Stats; showKept: boolean }) {
+/** One table row: label with its details underneath, share of all spending, spent. */
+function TableRow({ row, total, showKept, onPress }: { row: GroupRow; total: number; showKept: boolean; onPress: () => void }) {
   const { c } = useTheme();
+  const extra = [
+    `${row.count} payment${row.count === 1 ? '' : 's'}`,
+    row.earned ? `in ${formatMoney(row.earned)}` : null,
+    row.refunds ? `refunds ${formatMoney(row.refunds)}` : null,
+    showKept ? `kept ${formatMoney(row.kept)}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return (
-    <>
-      <Row style={{ marginTop: 4 }}>
-        <Money label="Spent" v={s.spent} color={c.debit} />
-        <Money label="Earned" v={s.earned} color={c.credit} />
-        {showKept ? <Money label="Kept" v={s.kept} /> : <View style={{ flex: 1 }} />}
-      </Row>
-      {s.refunds ? <T size={13} color={c.refund} style={{ marginTop: 2 }}>Refunds {formatMoney(s.refunds)}</T> : null}
-    </>
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => ({
+        flexDirection: 'row',
+        alignItems: 'center',
+        minHeight: 50,
+        paddingVertical: 6,
+        paddingHorizontal: 12,
+        backgroundColor: pressed ? c.chip : c.card,
+        borderBottomWidth: 1,
+        borderBottomColor: c.border,
+      })}>
+      <View style={{ flex: 1, marginRight: 6 }}>
+        <T semi size={14} numberOfLines={1}>{row.label}</T>
+        <T sub size={12}>{extra}</T>
+      </View>
+      <T mono sub size={12.5} style={{ width: SHARE_COL, textAlign: 'right' }}>
+        {total > 0 ? `${Math.round((row.spent * 100) / total)}%` : ''}
+      </T>
+      <T mono size={13.5} numberOfLines={1} style={{ width: SPENT_COL, textAlign: 'right' }}>
+        {formatMoney(row.spent)}
+      </T>
+    </Pressable>
   );
 }
 
@@ -83,6 +103,7 @@ export default function Insights() {
   const [view, setView] = useState<InsightView>('name');
   const [sort, setSort] = useState<Sort | null>(null);
   const [search, setSearch] = useState('');
+  const [morePeriods, setMorePeriods] = useState(false);
 
   const range = periodRange(period, from, to);
   const { data: txs } = useData(() => (range ? loadInsightTxs(range.from, range.to) : Promise.resolve([])), [range?.from, range?.to]);
@@ -100,12 +121,15 @@ export default function Insights() {
     });
   }
 
+  const periods = morePeriods || period === 'all' || period === 'custom' ? PERIODS : PERIODS.slice(0, 4);
+
   return (
     <Screen>
       <Chips>
-        {PERIODS.map((p) => (
+        {periods.map((p) => (
           <Chip key={p.key} label={p.label} selected={period === p.key} onPress={() => setPeriod(p.key)} />
         ))}
+        {periods.length < PERIODS.length ? <Chip label="More" onPress={() => setMorePeriods(true)} /> : null}
       </Chips>
       {period === 'custom' ? (
         <Row style={{ gap: 8 }}>
@@ -119,18 +143,8 @@ export default function Insights() {
       ) : null}
       {!range ? <T color={c.danger}>Dates must be YYYY-MM-DD, and From before To</T> : null}
 
-      <Chips>
-        {VIEWS.map((v) => (
-          <Chip key={v.key} label={v.label} selected={view === v.key} onPress={() => { setView(v.key); setSort(null); }} />
-        ))}
-      </Chips>
+      <UnderlineTabs tabs={VIEWS} value={view} onChange={(k) => { setView(k); setSort(null); }} />
 
-      <Card>
-        <T bold>Total · {result.total.count} payments</T>
-        <StatRow s={result.total} showKept />
-      </Card>
-
-      <Field placeholder="Search by name" value={search} onChangeText={setSearch} />
       <Row style={{ marginBottom: 6 }}>
         <T sub size={13} style={{ marginRight: 8 }}>Sort:</T>
         <Chips>
@@ -140,23 +154,33 @@ export default function Insights() {
         </Chips>
       </Row>
 
-      {txs === undefined ? <T sub>Loading…</T> : null}
-      {txs && result.rows.length === 0 ? <T sub>No payments in these dates.</T> : null}
-      {result.rows.map((r) => (
-        <Pressable key={r.key} onPress={() => open(r)}>
-          {({ pressed }) => (
-            <Card style={{ opacity: pressed ? 0.7 : 1 }}>
-              <Row>
-                <T bold style={{ flex: 1 }} numberOfLines={1}>
-                  {r.label}
-                </T>
-                <T sub size={13}>{r.count} payment{r.count === 1 ? '' : 's'}</T>
-              </Row>
-              <StatRow s={r} showKept={showKept} />
-            </Card>
-          )}
-        </Pressable>
-      ))}
+      <Ledger>
+        <Row style={{ paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 2, borderBottomColor: c.text }}>
+          <T semi sub size={11.5} style={{ flex: 1 }}>{HEAD[view]}</T>
+          <T semi sub size={11.5} style={{ width: SHARE_COL, textAlign: 'right' }}>Share</T>
+          <T semi sub size={11.5} style={{ width: SPENT_COL, textAlign: 'right' }}>Spent</T>
+        </Row>
+        {txs === undefined ? <T sub style={{ padding: 12 }}>Loading…</T> : null}
+        {txs && result.rows.length === 0 ? <T sub style={{ padding: 12 }}>No payments in these dates.</T> : null}
+        {result.rows.map((r) => (
+          <TableRow key={r.key} row={r} total={result.total.spent} showKept={showKept} onPress={() => open(r)} />
+        ))}
+        <Row style={{ paddingHorizontal: 12, paddingVertical: 12, borderTopWidth: 2, borderTopColor: c.text }}>
+          <T bold style={{ flex: 1 }}>Total · {result.total.count} payments</T>
+          <T mono semi color={c.debit}>{formatMoney(result.total.spent)}</T>
+        </Row>
+      </Ledger>
+
+      <Card>
+        <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+          <T size={14}>Earned <T mono semi size={14} color={c.credit}>{formatMoney(result.total.earned)}</T></T>
+          <T size={14}>Kept <T mono semi size={14}>{formatMoney(result.total.kept)}</T></T>
+        </Row>
+        {result.total.refunds ? <T size={13} color={c.refund} style={{ marginTop: 4 }}>Refunds {formatMoney(result.total.refunds)}</T> : null}
+      </Card>
+
+      <Field placeholder="Search by name" value={search} onChangeText={setSearch} />
+
       {result.leftOut.length ? (
         <Pressable onPress={() => open(null)}>
           <Card>

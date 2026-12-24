@@ -1,19 +1,21 @@
 import { router } from 'expo-router';
 import React, { useMemo, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { TxList } from '../../components/TxList';
 import { Btn, Chip, Chips, Field, Row, T } from '../../components/ui';
 import { categories, listTransactions, TxFilter, TxType } from '../../lib/db';
 import { endOfDay, monthRange, parseYmd } from '../../lib/dates';
 import { formatMoney } from '../../lib/money';
-import { useTheme } from '../../lib/theme';
+import { Fonts, useTheme } from '../../lib/theme';
 import { useData } from '../../lib/useData';
 
 type RangeKey = 'month' | 'last' | 'all' | 'custom';
 
 export default function Transactions() {
   const { c } = useTheme();
+  const insets = useSafeAreaInsets();
   const [open, setOpen] = useState(false);
   const [range, setRange] = useState<RangeKey>('month');
   const [from, setFrom] = useState('');
@@ -46,12 +48,22 @@ export default function Transactions() {
   const sum = (data ?? []).reduce((s, t) => s + (t.type === 'DEBIT' ? -t.amount_paise : t.amount_paise), 0);
 
   const header = (
-    <View style={{ padding: 12, backgroundColor: c.bg }}>
-      <Row style={{ justifyContent: 'space-between' }}>
-        <T sub size={13}>
-          {(data ?? []).length} payments · net {formatMoney(sum)}
-        </T>
-        <Btn title={open ? 'Hide filters' : `Filters${active ? ` (${active})` : ''}`} small onPress={() => setOpen(!open)} />
+    <View style={{ padding: 14, paddingBottom: 10, backgroundColor: c.bg }}>
+      <Row style={{ gap: 8 }}>
+        <View style={{ flex: 1 }}>
+          <T bold size={20} numberOfLines={1}>Transactions</T>
+          <T sub size={12.5} numberOfLines={1}>
+            {(data ?? []).length} payments · net {formatMoney(sum)}
+          </T>
+        </View>
+        <Btn title={open ? 'Hide' : `Filters${active ? ` (${active})` : ''}`} small onPress={() => setOpen(!open)} style={{ minHeight: 44 }} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Add payment"
+          onPress={() => router.push('/tx/new')}
+          style={{ width: 44, height: 44, borderRadius: 4, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ color: c.onAccent, fontSize: 26, lineHeight: 30, fontFamily: Fonts.regular }}>+</Text>
+        </Pressable>
       </Row>
       {open ? (
         <View style={{ marginTop: 8 }}>
@@ -107,25 +119,8 @@ export default function Transactions() {
   );
 
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, backgroundColor: c.bg, paddingTop: insets.top }}>
       <TxList txs={data ?? []} header={header} empty="No payments match." />
-      <Pressable
-        accessibilityLabel="Add payment"
-        onPress={() => router.push('/tx/new')}
-        style={{
-          position: 'absolute',
-          right: 18,
-          bottom: 18,
-          width: 58,
-          height: 58,
-          borderRadius: 29,
-          backgroundColor: c.accent,
-          alignItems: 'center',
-          justifyContent: 'center',
-          elevation: 4,
-        }}>
-        <Text style={{ color: c.onAccent, fontSize: 30, lineHeight: 34 }}>+</Text>
-      </Pressable>
     </View>
   );
 }

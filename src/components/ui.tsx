@@ -11,7 +11,7 @@ import {
   ViewStyle,
 } from 'react-native';
 
-import { useTheme } from '../lib/theme';
+import { Fonts, useTheme } from '../lib/theme';
 
 export function Screen({ children, scroll = true }: { children: React.ReactNode; scroll?: boolean }) {
   const { c } = useTheme();
@@ -31,7 +31,7 @@ export function Card({ children, style }: { children: React.ReactNode; style?: S
   return (
     <View
       style={[
-        { backgroundColor: c.card, borderRadius: 10, padding: 12, marginBottom: 10, borderWidth: 1, borderColor: c.border },
+        { backgroundColor: c.card, borderRadius: 4, padding: 12, marginBottom: 10, borderWidth: 1, borderColor: c.border },
         style,
       ]}>
       {children}
@@ -43,6 +43,8 @@ export function T({
   children,
   size = 15,
   bold,
+  semi,
+  mono,
   sub,
   color,
   style,
@@ -51,6 +53,9 @@ export function T({
   children: React.ReactNode;
   size?: number;
   bold?: boolean;
+  semi?: boolean;
+  /** figures: amounts, dates, times */
+  mono?: boolean;
   sub?: boolean;
   color?: string;
   style?: StyleProp<TextStyle>;
@@ -60,7 +65,14 @@ export function T({
   return (
     <Text
       numberOfLines={numberOfLines}
-      style={[{ fontSize: size, color: color ?? (sub ? c.sub : c.text), fontWeight: bold ? '700' : '400' }, style]}>
+      style={[
+        {
+          fontSize: size,
+          color: color ?? (sub ? c.sub : c.text),
+          fontFamily: mono ? (bold || semi ? Fonts.monoSemi : Fonts.mono) : bold ? Fonts.bold : semi ? Fonts.semi : Fonts.regular,
+        },
+        style,
+      ]}>
       {children}
     </Text>
   );
@@ -97,13 +109,14 @@ export function Btn({
           opacity: disabled ? 0.5 : pressed ? 0.8 : 1,
           paddingVertical: small ? 7 : 12,
           paddingHorizontal: small ? 12 : 16,
-          borderRadius: 8,
+          minHeight: small ? 36 : 48,
+          borderRadius: 4,
           alignItems: 'center',
           justifyContent: 'center',
         },
         style,
       ]}>
-      <Text style={{ color: fg, fontWeight: '700', fontSize: small ? 14 : 16 }}>{title}</Text>
+      <Text style={{ color: fg, fontFamily: Fonts.bold, fontSize: small ? 14 : 15 }}>{title}</Text>
     </Pressable>
   );
 }
@@ -117,11 +130,11 @@ export function Chip({ label, selected, onPress }: { label: string; selected?: b
         backgroundColor: selected ? c.accent : c.chip,
         paddingVertical: 7,
         paddingHorizontal: 12,
-        borderRadius: 16,
+        borderRadius: 4,
         marginRight: 6,
         marginBottom: 6,
       }}>
-      <Text style={{ color: selected ? c.onAccent : c.text, fontSize: 14 }}>{label}</Text>
+      <Text style={{ color: selected ? c.onAccent : c.text, fontFamily: Fonts.semi, fontSize: 13 }}>{label}</Text>
     </Pressable>
   );
 }
@@ -145,10 +158,11 @@ export function Field(props: TextInputProps & { label?: string }) {
             borderColor: c.border,
             backgroundColor: c.field,
             color: c.text,
-            borderRadius: 8,
+            borderRadius: 4,
             paddingHorizontal: 10,
             paddingVertical: 8,
             fontSize: 15,
+            fontFamily: Fonts.regular,
           },
           style,
         ]}
@@ -163,7 +177,7 @@ export function Row({ children, style }: { children: React.ReactNode; style?: St
 
 export function Section({ title }: { title: string }) {
   return (
-    <T bold size={13} sub style={{ marginTop: 10, marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+    <T semi size={13} sub style={{ marginTop: 10, marginBottom: 6 }}>
       {title}
     </T>
   );
@@ -195,7 +209,7 @@ export function ListRow({
         alignItems: 'center',
       })}>
       <View style={{ flex: 1 }}>
-        <T>{title}</T>
+        <T semi>{title}</T>
         {subtitle ? <T sub size={13}>{subtitle}</T> : null}
       </View>
       {right}
@@ -206,8 +220,8 @@ export function ListRow({
 export function Banner({ text, onPress }: { text: string; onPress?: () => void }) {
   const { c } = useTheme();
   return (
-    <Pressable onPress={onPress} style={{ backgroundColor: c.warnBg, padding: 12, borderRadius: 8, marginBottom: 10 }}>
-      <Text style={{ color: c.warnText, fontWeight: '600' }}>{text}</Text>
+    <Pressable onPress={onPress} style={{ backgroundColor: c.warnBg, padding: 12, borderRadius: 4, marginBottom: 10 }}>
+      <Text style={{ color: c.warnText, fontFamily: Fonts.semi }}>{text}</Text>
     </Pressable>
   );
 }

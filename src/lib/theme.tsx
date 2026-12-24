@@ -23,40 +23,53 @@ export type Colors = {
   field: string;
 };
 
+// "Passbook" (design A): cool paper, ink blue, ruled lines. The popup uses the same values (Widgets.kt).
 const LIGHT: Colors = {
-  bg: '#F4F4F4',
-  card: '#FFFFFF',
-  text: '#111111',
-  sub: '#555555',
-  border: '#D0D0D0',
-  accent: '#1565C0',
+  bg: '#EEF1F6',
+  card: '#FBFCFE',
+  text: '#14213D',
+  sub: '#4F5C75',
+  border: '#C9D2E3',
+  accent: '#1D3FA8',
   onAccent: '#FFFFFF',
-  chip: '#E6E6E6',
-  debit: '#C62828',
-  credit: '#2E7D32',
-  refund: '#1565C0',
-  danger: '#C62828',
-  warnBg: '#FFF3CD',
+  chip: '#E3E8F2',
+  debit: '#B3261E',
+  credit: '#1E6B45',
+  refund: '#1D3FA8',
+  danger: '#B3261E',
+  warnBg: '#FFF1C2',
   warnText: '#5C4400',
-  field: '#FFFFFF',
+  field: '#FBFCFE',
 };
 
 const DARK: Colors = {
-  bg: '#121212',
-  card: '#1E1E1E',
-  text: '#EEEEEE',
-  sub: '#AAAAAA',
-  border: '#3A3A3A',
-  accent: '#64B5F6',
-  onAccent: '#000000',
-  chip: '#333333',
-  debit: '#EF9A9A',
-  credit: '#A5D6A7',
-  refund: '#90CAF9',
-  danger: '#EF9A9A',
-  warnBg: '#4A3B00',
-  warnText: '#FFE08A',
-  field: '#2A2A2A',
+  bg: '#101624',
+  card: '#171F31',
+  text: '#E8ECF6',
+  sub: '#9FAAC4',
+  border: '#2E3A55',
+  accent: '#8FA8FF',
+  onAccent: '#0B1020',
+  chip: '#222C44',
+  debit: '#FF9A90',
+  credit: '#7FD8A4',
+  refund: '#8FA8FF',
+  danger: '#FF9A90',
+  warnBg: '#3D3210',
+  warnText: '#FFDD85',
+  field: '#171F31',
+};
+
+/**
+ * Font files live in the native module's assets/fonts so the screens and the popup share them.
+ * Pick the weight by family name; never add fontWeight next to these (Android would drop to the system font).
+ */
+export const Fonts = {
+  regular: 'PlexSans-Regular',
+  semi: 'PlexSans-SemiBold',
+  bold: 'PlexSans-Bold',
+  mono: 'PlexMono-Regular',
+  monoSemi: 'PlexMono-SemiBold',
 };
 
 type Ctx = { c: Colors; mode: ThemeMode; dark: boolean; setMode: (m: ThemeMode) => void };

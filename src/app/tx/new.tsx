@@ -12,7 +12,7 @@ export default function NewTx() {
         For cash or anything Paishe didn&apos;t catch. Saved as &quot;Cash/manual&quot;.
       </T>
       <TxForm
-        submitLabel="Add payment"
+        submitLabel="Add to passbook"
         requireComplete
         onSubmit={async (v) => {
           await PaisheNative.createManual(answerJson(v));

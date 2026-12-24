@@ -2,7 +2,10 @@ package expo.modules.paishenative.popup
 
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
@@ -17,7 +20,7 @@ import android.widget.FrameLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
-/** Plain colours for light / dark. */
+/** "Passbook" colours for light / dark. Same values as src/lib/theme.tsx. */
 data class Pal(
   val card: Int,
   val text: Int,
@@ -34,16 +37,16 @@ data class Pal(
 ) {
   companion object {
     val LIGHT = Pal(
-      card = Color.WHITE, text = Color.parseColor("#111111"), sub = Color.parseColor("#555555"),
-      accent = Color.parseColor("#1565C0"), onAccent = Color.WHITE, chip = Color.parseColor("#ECECEC"),
-      border = Color.parseColor("#CCCCCC"), danger = Color.parseColor("#C62828"), debit = Color.parseColor("#C62828"),
-      credit = Color.parseColor("#2E7D32"), refund = Color.parseColor("#1565C0"), field = Color.parseColor("#F5F5F5"),
+      card = Color.parseColor("#FBFCFE"), text = Color.parseColor("#14213D"), sub = Color.parseColor("#4F5C75"),
+      accent = Color.parseColor("#1D3FA8"), onAccent = Color.WHITE, chip = Color.parseColor("#E3E8F2"),
+      border = Color.parseColor("#C9D2E3"), danger = Color.parseColor("#B3261E"), debit = Color.parseColor("#B3261E"),
+      credit = Color.parseColor("#1E6B45"), refund = Color.parseColor("#1D3FA8"), field = Color.parseColor("#FBFCFE"),
     )
     val DARK = Pal(
-      card = Color.parseColor("#1E1E1E"), text = Color.parseColor("#EEEEEE"), sub = Color.parseColor("#AAAAAA"),
-      accent = Color.parseColor("#64B5F6"), onAccent = Color.BLACK, chip = Color.parseColor("#333333"),
-      border = Color.parseColor("#555555"), danger = Color.parseColor("#EF9A9A"), debit = Color.parseColor("#EF9A9A"),
-      credit = Color.parseColor("#A5D6A7"), refund = Color.parseColor("#90CAF9"), field = Color.parseColor("#2A2A2A"),
+      card = Color.parseColor("#171F31"), text = Color.parseColor("#E8ECF6"), sub = Color.parseColor("#9FAAC4"),
+      accent = Color.parseColor("#8FA8FF"), onAccent = Color.parseColor("#0B1020"), chip = Color.parseColor("#222C44"),
+      border = Color.parseColor("#2E3A55"), danger = Color.parseColor("#FF9A90"), debit = Color.parseColor("#FF9A90"),
+      credit = Color.parseColor("#7FD8A4"), refund = Color.parseColor("#8FA8FF"), field = Color.parseColor("#171F31"),
     )
 
     fun forTheme(ctx: Context, theme: String): Pal = when (theme) {
@@ -66,21 +69,40 @@ fun rounded(color: Int, radius: Float, stroke: Int? = null, strokeW: Int = 0): G
     if (stroke != null) setStroke(strokeW, stroke)
   }
 
-fun Context.label(text: String, pal: Pal, sizeSp: Float = 14f, bold: Boolean = false, color: Int? = null): TextView =
+/** The same font files the screens use (assets/fonts). */
+object Fonts {
+  private val cache = HashMap<String, Typeface>()
+
+  private fun load(ctx: Context, name: String, fallback: Typeface): Typeface = cache.getOrPut(name) {
+    try {
+      Typeface.createFromAsset(ctx.assets, "fonts/$name.ttf")
+    } catch (e: RuntimeException) {
+      fallback
+    }
+  }
+
+  fun regular(ctx: Context) = load(ctx, "PlexSans-Regular", Typeface.DEFAULT)
+  fun semi(ctx: Context) = load(ctx, "PlexSans-SemiBold", Typeface.DEFAULT_BOLD)
+  fun bold(ctx: Context) = load(ctx, "PlexSans-Bold", Typeface.DEFAULT_BOLD)
+  fun mono(ctx: Context) = load(ctx, "PlexMono-SemiBold", Typeface.MONOSPACE)
+}
+
+fun Context.label(text: CharSequence, pal: Pal, sizeSp: Float = 14f, bold: Boolean = false, color: Int? = null): TextView =
   TextView(this).apply {
     this.text = text
     setTextColor(color ?: pal.text)
     setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
-    if (bold) setTypeface(typeface, Typeface.BOLD)
+    typeface = if (bold) Fonts.bold(context) else Fonts.regular(context)
   }
 
 fun Context.chip(text: String, pal: Pal, selected: Boolean, onClick: () -> Unit): TextView =
   TextView(this).apply {
     this.text = text
-    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-    setPadding(dp(12), dp(7), dp(12), dp(7))
+    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+    typeface = Fonts.semi(context)
+    setPadding(dp(12), dp(8), dp(12), dp(8))
     setTextColor(if (selected) pal.onAccent else pal.text)
-    background = rounded(if (selected) pal.accent else pal.chip, dp(16).toFloat())
+    background = rounded(if (selected) pal.accent else pal.chip, dp(4).toFloat())
     isClickable = true
     setOnClickListener { onClick() }
   }
@@ -89,14 +111,89 @@ fun Context.button(text: String, pal: Pal, primary: Boolean, onClick: () -> Unit
   TextView(this).apply {
     this.text = text
     gravity = Gravity.CENTER
-    setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-    setTypeface(typeface, Typeface.BOLD)
+    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+    typeface = Fonts.bold(context)
+    minHeight = dp(48)
     setPadding(dp(16), dp(11), dp(16), dp(11))
     setTextColor(if (primary) pal.onAccent else pal.text)
-    background = if (primary) rounded(pal.accent, dp(8).toFloat()) else rounded(pal.chip, dp(8).toFloat())
+    background = rounded(if (primary) pal.accent else pal.chip, dp(4).toFloat())
     isClickable = true
     setOnClickListener { onClick() }
   }
+
+/** NEED / WANT: inked when chosen, dashed when not (red dashes when Save still needs it). */
+fun Context.stamp(text: String, pal: Pal, selected: Boolean, missing: Boolean, onClick: () -> Unit): TextView =
+  TextView(this).apply {
+    this.text = text
+    isAllCaps = true
+    letterSpacing = 0.08f
+    gravity = Gravity.CENTER
+    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+    typeface = Fonts.bold(context)
+    minHeight = dp(48)
+    isSelected = selected
+    setTextColor(if (selected) pal.onAccent else pal.text)
+    background = GradientDrawable().apply {
+      cornerRadius = dp(4).toFloat()
+      setColor(if (selected) pal.accent else Color.TRANSPARENT)
+      if (selected) setStroke(dp(2), pal.accent)
+      else setStroke(dp(2), if (missing) pal.danger else pal.sub, dp(6).toFloat(), dp(4).toFloat())
+    }
+    isClickable = true
+    setOnClickListener { onClick() }
+  }
+
+/** One square of the category grid: inked when chosen. */
+fun Context.cell(text: String, pal: Pal, selected: Boolean, onClick: () -> Unit): TextView =
+  TextView(this).apply {
+    this.text = text
+    gravity = Gravity.CENTER
+    maxLines = 2
+    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+    typeface = if (selected) Fonts.bold(context) else Fonts.regular(context)
+    minimumHeight = dp(40)
+    setPadding(dp(4), dp(4), dp(4), dp(4))
+    isSelected = selected
+    setTextColor(if (selected) pal.card else pal.text)
+    setBackgroundColor(if (selected) pal.text else pal.card)
+    isClickable = true
+    setOnClickListener { onClick() }
+  }
+
+/** A tappable text link ("Split with friends", "Add note"). */
+fun Context.link(text: String, pal: Pal, onClick: () -> Unit): TextView =
+  TextView(this).apply {
+    this.text = text
+    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+    typeface = Fonts.bold(context)
+    setTextColor(pal.accent)
+    gravity = Gravity.CENTER_VERTICAL
+    minHeight = dp(44)
+    setPadding(dp(4), dp(8), dp(4), dp(8))
+    isClickable = true
+    setOnClickListener { onClick() }
+  }
+
+/** The torn edge of a passbook slip, drawn above the card. */
+class TornEdge(context: Context, color: Int) : View(context) {
+  private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+  private val path = Path()
+
+  override fun onDraw(canvas: Canvas) {
+    val tooth = context.dp(12).toFloat()
+    val h = height.toFloat()
+    path.reset()
+    path.moveTo(0f, h)
+    var x = 0f
+    while (x < width) {
+      path.lineTo(x + tooth / 2, 0f)
+      path.lineTo(x + tooth, h)
+      x += tooth
+    }
+    path.close()
+    canvas.drawPath(path, paint)
+  }
+}
 
 fun Context.field(hint: String, pal: Pal, number: Boolean): EditText =
   EditText(this).apply {
@@ -105,8 +202,9 @@ fun Context.field(hint: String, pal: Pal, number: Boolean): EditText =
     setTextColor(pal.text)
     setHintTextColor(pal.sub)
     setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+    typeface = Fonts.regular(context)
     setPadding(dp(10), dp(8), dp(10), dp(8))
-    background = rounded(pal.field, dp(6).toFloat(), pal.border, dp(1))
+    background = rounded(pal.field, dp(4).toFloat(), pal.border, dp(1))
     inputType = if (number) InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
     else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
     // No copy/paste toolbar inside the overlay window (it can't attach to an overlay and may crash).
