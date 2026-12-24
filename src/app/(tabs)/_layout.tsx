@@ -10,7 +10,7 @@ function label(title: string) {
     const { c } = useTheme();
     return (
       <View style={{ borderBottomWidth: 2, borderBottomColor: focused ? c.accent : 'transparent', paddingBottom: 3 }}>
-        <Text numberOfLines={1} style={{ color: color as string, fontSize: 12.5, fontFamily: focused ? Fonts.bold : Fonts.regular }}>
+        <Text numberOfLines={1} style={{ color: color as string, fontSize: 11.5, fontFamily: focused ? Fonts.bold : Fonts.regular }}>
           {title}
         </Text>
       </View>
@@ -30,7 +30,7 @@ export default function TabsLayout() {
         tabBarActiveTintColor: c.accent,
         tabBarInactiveTintColor: c.sub,
         tabBarIconStyle: { display: 'none' },
-        tabBarItemStyle: { justifyContent: 'center' },
+        tabBarItemStyle: { justifyContent: 'center', paddingHorizontal: 0 },
       }}>
       <Tabs.Screen name="index" options={{ title: 'Home', headerShown: false, tabBarLabel: label('Home') }} />
       <Tabs.Screen name="transactions" options={{ title: 'Transactions', headerShown: false, tabBarLabel: label('Transactions') }} />

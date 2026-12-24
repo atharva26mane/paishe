@@ -53,7 +53,7 @@ export function TxItem({ tx }: { tx: Tx }) {
           {bits}
         </T>
         {pending ? (
-          <T semi size={12} color={c.warnText} numberOfLines={1}>
+          <T semi size={12} color={c.warnText} numberOfLines={2}>
             {missing.length ? `Tap to add: ${missing.join(' + ')}` : 'Pending'}
           </T>
         ) : null}
