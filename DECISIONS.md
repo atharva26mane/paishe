@@ -86,3 +86,10 @@ Small choices made while building, so nothing is a surprise later.
 - **Popup**: all categories in a three-column grid; Need / Want stamps sit above it. Type is behind "Debit ▾", the note behind "Add note".
 - **Home**: new "today" table. Insights and Transactions are ledger tables (Insights gained a Share column).
 
+
+## v0.8.1: taps and typing
+- **Keyboard**: Android draws it over the app without resizing anything. The app screens are wrapped in one `KeyboardAvoidingView` (root `_layout.tsx`). The popup is an overlay window, so it shrinks its scrolling part itself while typing (`PopupCard.setTyping`).
+- **Popup fields** ask for the keyboard when the finger lifts, never on touch-down (the window moves when it takes focus, which lost the tap).
+- **Notifications** open a screen directly, so the router keeps `(tabs)` underneath (`unstable_settings.anchor`).
+- **Ledger form rows**: the whole row types into its input; keep inputs at least 48 high.
+- **Tap check** (`scripts/tap-check.py`, `tap-check.yml`): push a `tap-check*` branch to tap every control on an Android 16 emulator, with keyboard, large font, dark, three-button bar and update-over-old-version passes. Read the log; it is a list to judge, not a pass / fail.
