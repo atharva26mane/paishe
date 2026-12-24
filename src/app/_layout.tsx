@@ -7,6 +7,12 @@ import { LockGate } from '../components/LockGate';
 import { PaisheStatement } from '../lib/statement';
 import { Fonts, ThemeProvider, useTheme } from '../lib/theme';
 
+/**
+ * A notification opens its screen directly. Keep Home underneath it, so there is a back arrow and
+ * "Save changes" has somewhere to return to.
+ */
+export const unstable_settings = { anchor: '(tabs)' };
+
 /** Android Share → Paishe: open the statement import screen with the shared file. */
 function useSharedStatement() {
   const ready = !!useRootNavigationState()?.key;

@@ -429,6 +429,21 @@ def saved_as_done(tx_id):
 
 def flows():
     """The things he does every day, end to end."""
+    # a notification opens the payment straight away: there must be a way back, and Save must leave it
+    goto('tx/1')
+    for name in ('Need', 'Food'):
+        tap_text(name) or tap_text(name.upper())
+    for _ in range(4):
+        if tap_text('Save changes', 3):
+            break
+        sh(f'input swipe {W // 2} {int(H * 0.72)} {W // 2} {int(H * 0.3)} 400')
+        time.sleep(1)
+    note('flow', 'Save changes from a notification returns Home', 'ok' if find(dump(), 'Copy for AI') is not None else f'STAYED: {texts(dump())[:8]}')
+    goto('tx/1')
+    sh('input keyevent 4')
+    time.sleep(2)
+    note('flow', 'back from a notification screen returns Home', 'ok' if find(dump(), 'Copy for AI') is not None else 'LEFT THE APP')
+
     open_popup()
     adb('logcat', '-c')
     a, b, c = tap_text('Need'), tap_text('Food'), tap_text('Save', 3)
