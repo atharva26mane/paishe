@@ -60,12 +60,13 @@ export function RuleRow({ label, value, color, strong, last }: { label: string; 
 }
 
 /** Lets a tap anywhere on a form row (label included) start typing in the row's input. */
-const RowInputRef = createContext<React.RefObject<TextInput | null> | null>(null);
+type Input = React.ComponentRef<typeof TextInput>;
+const RowInputRef = createContext<React.RefObject<Input | null> | null>(null);
 
 /** One ledger line of a form: label on the left, the value or an input on the right. */
 export function FormRow({ label, children, onPress, last }: { label: string; children: React.ReactNode; onPress?: () => void; last?: boolean }) {
   const { c } = useTheme();
-  const input = useRef<TextInput>(null);
+  const input = useRef<Input>(null);
   return (
     <Pressable
       // a row with an input is not one button: screen readers go to the input itself
