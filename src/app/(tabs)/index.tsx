@@ -1,38 +1,107 @@
 import { router } from 'expo-router';
 import React, { useEffect } from 'react';
-import { View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Banner, Btn, Card, ListRow, Row, Screen, T } from '../../components/ui';
-import { counts, getSetting, owedTotals, q, setSetting, totals } from '../../lib/db';
-import { monthName, monthRange } from '../../lib/dates';
+import { Ledger, LeaderRow } from '../../components/ledger';
+import { Banner, Btn, Card, Row, T } from '../../components/ui';
+import { counts, getSetting, listTransactions, owedTotals, q, setSetting, totals, Tx } from '../../lib/db';
+import { monthName, monthRange, shortDate, startOfDay, endOfDay, time12 } from '../../lib/dates';
 import { formatMoney } from '../../lib/money';
 import PaisheNative from '../../lib/native';
 import { ImportRow, startScan } from '../../lib/scan';
 import { getStatus, missingCount } from '../../lib/setup';
-import { useTheme } from '../../lib/theme';
+import { typeColor, useTheme } from '../../lib/theme';
 import { useData } from '../../lib/useData';
 
-function Stat({ label, value, color }: { label: string; value: number; color?: string }) {
+function CountBox({ label, value, onPress }: { label: string; value: number; onPress: () => void }) {
+  const { c } = useTheme();
+  const warn = value > 0;
   return (
-    <View style={{ flex: 1 }}>
-      <T sub size={13}>{label}</T>
-      <T bold size={18} color={color}>{formatMoney(value)}</T>
-    </View>
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      style={{
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        minHeight: 46,
+        paddingHorizontal: 12,
+        borderRadius: 4,
+        backgroundColor: warn ? c.warnBg : c.card,
+        borderWidth: 1,
+        borderColor: warn ? c.warnBg : c.border,
+      }}>
+      <T semi size={14} color={warn ? c.warnText : c.text}>
+        {label}
+      </T>
+      <T mono semi size={14} color={warn ? c.warnText : c.sub}>
+        {value}
+      </T>
+    </Pressable>
+  );
+}
+
+function TodayRow({ tx }: { tx: Tx }) {
+  const { c } = useTheme();
+  const bits = [
+    tx.category_name ?? (tx.type === 'DEBIT' ? 'No category' : 'No source'),
+    tx.need_want === 'NEED' ? 'Need' : tx.need_want === 'WANT' ? 'Want' : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const pending = tx.status === 'PENDING';
+  return (
+    <Pressable
+      onPress={() => router.push(`/tx/${tx.id}`)}
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        minHeight: 50,
+        paddingHorizontal: 12,
+        borderBottomWidth: 1,
+        borderBottomColor: c.border,
+        backgroundColor: pending ? c.warnBg : c.card,
+      }}>
+      <T mono sub size={11} style={{ width: 66 }}>
+        {time12(tx.occurred_at)}
+      </T>
+      <View style={{ flex: 1, marginRight: 8 }}>
+        <T semi size={14} numberOfLines={1}>
+          {tx.merchant ?? (tx.type === 'DEBIT' ? 'Payment' : tx.type === 'CREDIT' ? 'Money in' : 'Refund')}
+        </T>
+        <T size={12} sub={!pending} color={pending ? c.warnText : undefined} numberOfLines={1}>
+          {pending ? 'Needs details' : bits}
+        </T>
+      </View>
+      <T mono color={typeColor(c, tx.type)}>
+        {tx.type === 'DEBIT' ? '' : '+'}
+        {formatMoney(tx.amount_paise)}
+      </T>
+    </Pressable>
   );
 }
 
 export default function Home() {
   const { c } = useTheme();
+  const insets = useSafeAreaInsets();
   const { data, reload } = useData(async () => {
     const r = monthRange();
-    const [t, n, o] = await Promise.all([totals(r.from, r.to), counts(), owedTotals()]);
+    const now = new Date();
+    const [t, n, o, today] = await Promise.all([
+      totals(r.from, r.to),
+      counts(),
+      owedTotals(),
+      listTransactions({ from: startOfDay(now), to: endOfDay(now), limit: 100 }),
+    ]);
     let missing = 0;
     try {
       missing = missingCount(getStatus());
     } catch {}
     const scan = await q<ImportRow>("SELECT * FROM imports ORDER BY id DESC LIMIT 1");
     const offer = scan.length === 0 && (await getSetting('history_offer')) !== 'done';
-    return { t, n, o, missing, scan: scan[0] ?? null, offer };
+    return { t, n, o, today, day: shortDate(now.getTime()), missing, scan: scan[0] ?? null, offer };
   });
 
   // an unfinished old-messages scan continues when the app opens
@@ -41,51 +110,91 @@ export default function Home() {
   }, []);
 
   return (
-    <Screen>
-      {data && data.missing > 0 ? (
-        <Banner text={`⚠ ${data.missing} permission${data.missing > 1 ? 's' : ''} missing. Tap to open the setup checklist.`} onPress={() => router.push('/setup')} />
-      ) : null}
-      {data?.scan?.status === 'SCANNING' ? (
-        <Banner
-          text={`Reading old messages: ${data.scan.checked.toLocaleString('en-IN')} of ${data.scan.total_estimate.toLocaleString('en-IN')}. Tap to see.`}
-          onPress={() => router.push('/history-scan')}
-        />
-      ) : null}
-      {data?.scan?.status === 'READY' ? (
-        <Banner text="Old messages are read. Tap to check them before saving." onPress={() => router.push('/history-scan')} />
-      ) : null}
-      {data?.offer ? (
-        <Card>
-          <T bold>Add your old payments?</T>
-          <T size={14} style={{ marginTop: 4 }}>
-            Paishe can read your old bank SMS once, offline, and show you what it found before saving. No popups for old
-            messages. Personal chats are skipped.
-          </T>
-          <Row style={{ gap: 8, marginTop: 8 }}>
-            <Btn title="Scan old messages" primary small onPress={() => startScan().then((ok) => ok && router.push('/history-scan'))} />
-            <Btn title="Not now" small onPress={() => setSetting('history_offer', 'done').then(reload)} />
+    <View style={{ flex: 1, backgroundColor: c.bg, paddingTop: insets.top }}>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 14 }} keyboardShouldPersistTaps="handled">
+        <Row style={{ marginBottom: 12 }}>
+          <View style={{ flex: 1 }}>
+            <T bold size={22}>Paishe</T>
+            <T sub size={12.5}>Passbook, {monthName()}</T>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push('/insights')}
+            style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderWidth: 1, borderColor: c.border, borderRadius: 4 }}>
+            <T semi size={14} color={c.accent}>Insights</T>
+          </Pressable>
+        </Row>
+
+        {data && data.missing > 0 ? (
+          <Banner text={`⚠ ${data.missing} permission${data.missing > 1 ? 's' : ''} missing. Tap to open the setup checklist.`} onPress={() => router.push('/setup')} />
+        ) : null}
+        {data?.scan?.status === 'SCANNING' ? (
+          <Banner
+            text={`Reading old messages: ${data.scan.checked.toLocaleString('en-IN')} of ${data.scan.total_estimate.toLocaleString('en-IN')}. Tap to see.`}
+            onPress={() => router.push('/history-scan')}
+          />
+        ) : null}
+        {data?.scan?.status === 'READY' ? (
+          <Banner text="Old messages are read. Tap to check them before saving." onPress={() => router.push('/history-scan')} />
+        ) : null}
+        {data?.offer ? (
+          <Card>
+            <T bold>Add your old payments?</T>
+            <T size={14} style={{ marginTop: 4 }}>
+              Paishe can read your old bank SMS once, offline, and show you what it found before saving. No popups for old
+              messages. Personal chats are skipped.
+            </T>
+            <Row style={{ gap: 8, marginTop: 8 }}>
+              <Btn title="Scan old messages" primary small onPress={() => startScan().then((ok) => ok && router.push('/history-scan'))} />
+              <Btn title="Not now" small onPress={() => setSetting('history_offer', 'done').then(reload)} />
+            </Row>
+          </Card>
+        ) : null}
+
+        <Ledger accentTop style={{ paddingHorizontal: 14, paddingVertical: 8 }}>
+          <LeaderRow label="Spent" value={formatMoney(data?.t.spent ?? 0)} color={c.debit} />
+          <LeaderRow label="Earned" value={formatMoney(data?.t.earned ?? 0)} color={c.credit} />
+          <LeaderRow label="Refunds" value={formatMoney(data?.t.refunds ?? 0)} color={c.refund} />
+          <LeaderRow label="Kept" value={formatMoney(data?.t.kept ?? 0)} />
+        </Ledger>
+
+        <Row style={{ gap: 8, marginBottom: 8 }}>
+          <CountBox label="Pending" value={data?.n.pending ?? 0} onPress={() => router.push('/pending')} />
+          <CountBox label="Unclear SMS" value={data?.n.unrecognized ?? 0} onPress={() => router.push('/unrecognized')} />
+        </Row>
+
+        <Ledger>
+          <Pressable
+            onPress={() => router.push('/owed')}
+            style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', minHeight: 46, paddingHorizontal: 12, paddingVertical: 6 }}>
+            <Row style={{ gap: 6 }}>
+              <T size={13.5}>Owed to you</T>
+              <T mono semi size={13.5}>{formatMoney(data?.o.theyOwe ?? 0)}</T>
+            </Row>
+            <Row style={{ gap: 6 }}>
+              <T size={13.5}>You owe</T>
+              <T mono semi size={13.5}>{formatMoney(data?.o.iOwe ?? 0)}</T>
+              <T sub>›</T>
+            </Row>
+          </Pressable>
+        </Ledger>
+
+        <Ledger>
+          <Row style={{ paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 2, borderBottomColor: c.text }}>
+            <T semi sub size={11.5} style={{ width: 66 }}>Time</T>
+            <T semi sub size={11.5} style={{ flex: 1 }}>Today{data ? `, ${data.day}` : ''}</T>
+            <T semi sub size={11.5}>Amount</T>
           </Row>
-        </Card>
-      ) : null}
-      <Card>
-        <T bold size={16} style={{ marginBottom: 8 }}>{monthName()}</T>
-        <Row>
-          <Stat label="Spent" value={data?.t.spent ?? 0} color={c.debit} />
-          <Stat label="Earned" value={data?.t.earned ?? 0} color={c.credit} />
-        </Row>
-        <Row style={{ marginTop: 10 }}>
-          <Stat label="Refunds" value={data?.t.refunds ?? 0} color={c.refund} />
-          <Stat label="Kept" value={data?.t.kept ?? 0} />
-        </Row>
-      </Card>
-      <Btn title="Copy for AI" primary onPress={() => router.push('/ai-copy')} style={{ paddingVertical: 16, marginBottom: 8 }} />
-      <Btn title="Paste AI reply" onPress={() => router.push('/ai-paste')} style={{ paddingVertical: 16, marginBottom: 10 }} />
-      <Card style={{ padding: 0, overflow: 'hidden' }}>
-        <ListRow title="Insights" subtitle="Spent and earned by name, month, category, bank" onPress={() => router.push('/insights')} />
-        <ListRow title={`Pending: ${data?.n.pending ?? 0}`} subtitle="Payments waiting for details" onPress={() => router.push('/pending')} />
-        <ListRow title={`Unrecognized: ${data?.n.unrecognized ?? 0}`} subtitle="Money messages Paishe wasn't sure about" onPress={() => router.push('/unrecognized')} />
-        <ListRow title={`Others owe you: ${formatMoney(data?.o.theyOwe ?? 0)}`} subtitle={`You owe others: ${formatMoney(data?.o.iOwe ?? 0)}`} onPress={() => router.push('/owed')} />
-      </Card>
-    </Screen>
+          {(data?.today ?? []).map((tx) => (
+            <TodayRow key={tx.id} tx={tx} />
+          ))}
+          {data && data.today.length === 0 ? <T sub size={13} style={{ padding: 12 }}>No payments today yet.</T> : null}
+        </Ledger>
+      </ScrollView>
+      <Row style={{ gap: 8, paddingHorizontal: 14, paddingVertical: 8 }}>
+        <Btn title="Copy for AI" primary onPress={() => router.push('/ai-copy')} style={{ flex: 1 }} />
+        <Btn title="Paste AI reply" onPress={() => router.push('/ai-paste')} style={{ flex: 1 }} />
+      </Row>
+    </View>
   );
 }

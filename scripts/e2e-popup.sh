@@ -78,7 +78,7 @@ cat "$OUT/logcat.txt"
 grep -q "Saved as new payment" "$OUT/logcat.txt" || { echo "E2E FAIL: no payment saved from real SMS"; exit 1; }
 if grep -q "tapped 'Save'" "$OUT/run.txt" 2>/dev/null; then :; fi
 grep -q "saved #1 as DONE" "$OUT/logcat.txt" && echo "popup Save worked: #1 is DONE" || echo "WARN: popup save not confirmed in log"
-grep -q "paid to HungerBox" "$OUT/ui-popup.xml" && echo "popup text found in UI dump" || echo "note: popup text not in UI dump (overlay windows may not be dumped)"
+grep -qi "paid to HungerBox" "$OUT/ui-popup.xml" && echo "popup text found in UI dump" || echo "note: popup text not in UI dump (overlay windows may not be dumped)"
 adb shell dumpsys window windows | grep -qE "Window\{[0-9a-f]+ u0 Paishe\}" || { echo "E2E FAIL: no Paishe overlay window on screen"; exit 1; }
 # Screenshot of the popup in the log, so it can be checked without downloading artifacts.
 echo "----BEGIN 02 PNG BASE64----"
@@ -97,7 +97,7 @@ done
 adb logcat -d -s AndroidRuntime:E ReactNativeJS:E ReactNative:E > "$OUT/screen-errors.txt" || true
 echo "---- screen errors ----"; cat "$OUT/screen-errors.txt" | tail -40
 if grep -q "FATAL EXCEPTION" "$OUT/screen-errors.txt"; then echo "E2E FAIL: crash while opening screens"; exit 1; fi
-for s in 04-save-without-answers 05-after-saving-first screen-pending screen-transactions; do
+for s in 01-sbi-debit-popup-over-home 04-save-without-answers 05-after-saving-first screen-home screen-pending screen-transactions screen-tx-1 screen-tx-new screen-settings; do
   echo "----BEGIN $s PNG BASE64----"; base64 -w0 "$OUT/$s.png"; echo; echo "----END $s PNG BASE64----"
 done
 echo "E2E OK"

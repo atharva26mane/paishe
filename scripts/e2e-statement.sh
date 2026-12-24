@@ -63,6 +63,8 @@ fail() {
   exit 1
 }
 has() { grep -qiF "$2" "$OUT/$1.txt"; }  # section titles show in capitals
+# A ledger line is two texts: the label, then its value.
+pair() { grep -iFx -A1 "\"$2\"" "$OUT/$1.txt" | grep -qFx "\"$3\""; }
 
 adb shell am force-stop $PKG
 adb root >/dev/null 2>&1; adb wait-for-device; sleep 3
@@ -94,7 +96,7 @@ sleep 4
 dump st-03-open
 shot st-03-preview
 has st-03-open "PhonePe statement" || fail "the right password did not open the statement"
-has st-03-open "Payments found: 3" || fail "the preview did not find the 3 made-up payments"
+pair st-03-open "Payments found" 3 || fail "the preview did not find the 3 made-up payments"
 
 # The password must not be saved anywhere in the app's data.
 if adb shell "grep -rl test1234 /data/data/$PKG/ 2>/dev/null" | grep -q .; then fail "the password was found in the app's files"; fi
@@ -128,8 +130,8 @@ adb shell input keyevent 66
 sleep 4
 dump st-05-again
 shot st-05-same-file-again
-has st-05-again "New, will be added: 0" || fail "the same file again would add payments"
-has st-05-again "Already in Paishe: 3" || fail "the same file again did not find the 3 payments"
+pair st-05-again "New, will be added" 0 || fail "the same file again would add payments"
+pair st-05-again "Already in Paishe" 3 || fail "the same file again did not find the 3 payments"
 echo "OK: same file again adds nothing"
 
 # The password must not be saved anywhere in the app's data.

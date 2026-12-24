@@ -5,66 +5,65 @@ import { Pressable, View } from 'react-native';
 import { Tx } from '../lib/db';
 import { time12 } from '../lib/dates';
 import { formatMoney } from '../lib/money';
-import { typeColor, useTheme } from '../lib/theme';
+import { useTheme } from '../lib/theme';
 import { T } from './ui';
 
+export const AMOUNT_COL = 82;
+
+/** One ledger line: details, then the amount under "Out" or "In". */
 export function TxItem({ tx }: { tx: Tx }) {
   const { c } = useTheme();
-  const sign = tx.type === 'DEBIT' ? '−' : '+';
+  const out = tx.type === 'DEBIT';
+  const pending = tx.status === 'PENDING';
   const missing: string[] = [];
-  if (tx.status === 'PENDING') {
-    if (!tx.category_name) missing.push(tx.type === 'DEBIT' ? 'category' : 'source');
-    if (tx.type === 'DEBIT' && !tx.need_want && !tx.category_skip) missing.push('Need/Want');
+  if (pending) {
+    if (!tx.category_name) missing.push(out ? 'category' : 'source');
+    if (out && !tx.need_want && !tx.category_skip) missing.push('Need/Want');
   }
   const bits = [
-    tx.category_name ?? (tx.type === 'DEBIT' ? 'No category' : 'No source'),
+    tx.category_name ?? (out ? 'No category' : 'No source'),
     tx.need_want === 'NEED' ? 'Need' : tx.need_want === 'WANT' ? 'Want' : null,
     time12(tx.occurred_at),
+    tx.status === 'IMPORTED' ? 'Imported' : null,
   ]
     .filter(Boolean)
     .join(' · ');
+  const amount = formatMoney(tx.amount_paise, false);
   return (
     <Pressable
       onPress={() => router.push(`/tx/${tx.id}`)}
       style={({ pressed }) => ({
         flexDirection: 'row',
         alignItems: 'center',
-        paddingVertical: 10,
+        minHeight: 52,
+        paddingVertical: 7,
         paddingHorizontal: 12,
-        backgroundColor: pressed ? c.chip : c.card,
+        marginHorizontal: 14,
+        backgroundColor: pending ? c.warnBg : pressed ? c.chip : c.card,
         borderBottomWidth: 1,
-        borderBottomColor: c.border,
+        borderLeftWidth: 1,
+        borderRightWidth: 1,
+        borderColor: c.border,
       })}>
-      <View style={{ flex: 1, marginRight: 8 }}>
-        <T numberOfLines={1}>
-          {tx.merchant ?? (tx.type === 'DEBIT' ? 'Payment' : tx.type === 'CREDIT' ? 'Money in' : 'Refund')}
+      <View style={{ flex: 1, marginRight: 6 }}>
+        <T semi size={14} numberOfLines={1}>
+          {tx.merchant ?? (out ? 'Payment' : tx.type === 'CREDIT' ? 'Money in' : 'Refund')}
         </T>
-        <T sub size={13} numberOfLines={1}>
+        <T sub size={12} numberOfLines={1}>
           {bits}
         </T>
-        {missing.length ? (
-          <T size={12} color={c.warnText} numberOfLines={1}>
-            Tap to add: {missing.join(' + ')}
+        {pending ? (
+          <T semi size={12} color={c.warnText} numberOfLines={1}>
+            {missing.length ? `Tap to add: ${missing.join(' + ')}` : 'Pending'}
           </T>
         ) : null}
       </View>
-      <View style={{ alignItems: 'flex-end' }}>
-        <T bold color={typeColor(c, tx.type)}>
-          {sign}
-          {formatMoney(tx.amount_paise)}
-        </T>
-        {tx.status === 'PENDING' ? (
-          <View style={{ backgroundColor: c.warnBg, borderRadius: 6, paddingHorizontal: 6, marginTop: 2 }}>
-            <T size={11} bold color={c.warnText}>
-              PENDING
-            </T>
-          </View>
-        ) : tx.status === 'IMPORTED' ? (
-          <T size={11} sub>
-            Imported
-          </T>
-        ) : null}
-      </View>
+      <T mono size={13.5} color={c.debit} numberOfLines={1} style={{ minWidth: out ? AMOUNT_COL : AMOUNT_COL / 2, textAlign: 'right' }}>
+        {out ? amount : ''}
+      </T>
+      <T mono size={13.5} color={tx.type === 'REFUND' ? c.refund : c.credit} numberOfLines={1} style={{ minWidth: out ? AMOUNT_COL / 2 : AMOUNT_COL, textAlign: 'right' }}>
+        {out ? '' : amount}
+      </T>
     </Pressable>
   );
 }

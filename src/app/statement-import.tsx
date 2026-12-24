@@ -1,8 +1,9 @@
 import { File } from 'expo-file-system';
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert } from 'react-native';
+import { Alert, View } from 'react-native';
 
+import { Ledger, RuleRow } from '../components/ledger';
 import { Btn, Card, Chip, Chips, Field, ListRow, Screen, Section, T } from '../components/ui';
 import { q } from '../lib/db';
 import { shortDate, time12 } from '../lib/dates';
@@ -267,14 +268,6 @@ export default function StatementImportScreen() {
   );
 }
 
-function Line({ label, value, strong }: { label: string; value: string | number; strong?: boolean }) {
-  return (
-    <T size={15} bold={strong} style={{ marginBottom: 4 }}>
-      {label}: {value}
-    </T>
-  );
-}
-
 /** What the file holds, before anything is saved. */
 function Preview({ r }: { r: StatementOpenResult }) {
   const { c } = useTheme();
@@ -282,29 +275,29 @@ function Preview({ r }: { r: StatementOpenResult }) {
   const kept = s.earnedPaise + s.refundsPaise - s.spentPaise;
   return (
     <>
-      <Section title={`${APP_NAME[s.app]} statement`} />
-      <Card>
-        <Line label="Payments found" value={s.found} strong />
-        {s.fromTime != null && s.toTime != null ? (
-          <Line label="Dates" value={`${shortDate(s.fromTime)} to ${shortDate(s.toTime)}`} />
-        ) : null}
-        <Line label="New, will be added" value={s.newCount} strong />
-        <Line label="Already in Paishe" value={s.alreadyInPaishe} />
-        {s.detailsToFill ? <Line label="Already in Paishe, missing details filled in" value={s.detailsToFill} /> : null}
-        <Line label="Possible duplicates (you decide)" value={s.possibleDuplicates} />
-        <Line label="Failed, left out" value={s.failedLeftOut} />
-        {s.repeatsInFile ? <Line label="Same payment twice in the file" value={s.repeatsInFile} /> : null}
-        <Line label="Not understood" value={s.notUnderstood} />
-      </Card>
-      <Card>
-        <T sub size={13} style={{ marginBottom: 6 }}>
-          New payments only
-        </T>
-        <Line label="Spent" value={formatMoney(s.spentPaise)} />
-        <Line label="Earned" value={formatMoney(s.earnedPaise)} />
-        <Line label="Refunds" value={formatMoney(s.refundsPaise)} />
-        <Line label="Kept" value={formatMoney(kept)} strong />
-      </Card>
+      <Ledger style={{ paddingHorizontal: 14, paddingVertical: 6 }}>
+        <View style={{ paddingVertical: 8, borderBottomWidth: 2, borderBottomColor: c.text }}>
+          <T bold>{APP_NAME[s.app]} statement</T>
+          {s.fromTime != null && s.toTime != null ? (
+            <T sub size={12.5}>{shortDate(s.fromTime)} to {shortDate(s.toTime)}</T>
+          ) : null}
+        </View>
+        <RuleRow label="Payments found" value={String(s.found)} />
+        <RuleRow label="New, will be added" value={String(s.newCount)} strong />
+        <RuleRow label="Already in Paishe" value={String(s.alreadyInPaishe)} />
+        {s.detailsToFill ? <RuleRow label="Already in Paishe, missing details filled in" value={String(s.detailsToFill)} /> : null}
+        <RuleRow label="Possible duplicates (you decide)" value={String(s.possibleDuplicates)} />
+        <RuleRow label="Failed, left out" value={String(s.failedLeftOut)} />
+        {s.repeatsInFile ? <RuleRow label="Same payment twice in the file" value={String(s.repeatsInFile)} /> : null}
+        <RuleRow label="Not understood" value={String(s.notUnderstood)} last />
+      </Ledger>
+      <Ledger style={{ paddingHorizontal: 14, paddingVertical: 6 }}>
+        <T sub size={12} style={{ paddingTop: 6 }}>New payments only</T>
+        <RuleRow label="Spent" value={formatMoney(s.spentPaise)} color={c.debit} />
+        <RuleRow label="Earned" value={formatMoney(s.earnedPaise)} color={c.credit} />
+        <RuleRow label="Refunds" value={formatMoney(s.refundsPaise)} color={c.refund} />
+        <RuleRow label="Kept" value={formatMoney(kept)} strong last />
+      </Ledger>
       {r.issues && r.issues.length ? (
         <Card>
           <T bold>Not understood</T>

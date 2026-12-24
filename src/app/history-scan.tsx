@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import { Alert, View } from 'react-native';
 
+import { RuleRow } from '../components/ledger';
 import { Btn, Card, ListRow, Row, Screen, Section, T } from '../components/ui';
 import { q } from '../lib/db';
 import { shortDate } from '../lib/dates';
@@ -12,15 +13,6 @@ import { useTheme } from '../lib/theme';
 import { useData } from '../lib/useData';
 
 const n = (x: number) => x.toLocaleString('en-IN');
-
-function Line({ label, value, color }: { label: string; value: string; color?: string }) {
-  return (
-    <Row style={{ paddingVertical: 4 }}>
-      <T style={{ flex: 1 }}>{label}</T>
-      <T bold color={color}>{value}</T>
-    </Row>
-  );
-}
 
 function Progress({ done, total }: { done: number; total: number }) {
   const { c } = useTheme();
@@ -124,15 +116,15 @@ export default function HistoryScan() {
             <T sub>Working out what is new…</T>
           ) : (
             <>
-              <Line label="Messages checked" value={n(preview.checked)} />
-              <Line label="Payments found" value={n(preview.found)} />
-              <Line label="Dates" value={preview.from ? `${shortDate(preview.from)} – ${shortDate(preview.to ?? preview.from)}` : '–'} />
-              <Line label="Spent" value={formatMoney(preview.spent)} color={c.debit} />
-              <Line label="Earned" value={formatMoney(preview.earned)} color={c.credit} />
-              <Line label="Refunds" value={formatMoney(preview.refunds)} color={c.refund} />
-              <Line label="Already in Paishe" value={n(preview.already)} />
-              <Line label="Not understood" value={n(preview.notUnderstood)} />
-              <Line label={`New payments to add: ${n(preview.newCount)}`} value="" />
+              <RuleRow label="Messages checked" value={n(preview.checked)} />
+              <RuleRow label="Payments found" value={n(preview.found)} />
+              <RuleRow label="Dates" value={preview.from ? `${shortDate(preview.from)} – ${shortDate(preview.to ?? preview.from)}` : '–'} />
+              <RuleRow label="Spent" value={formatMoney(preview.spent)} color={c.debit} />
+              <RuleRow label="Earned" value={formatMoney(preview.earned)} color={c.credit} />
+              <RuleRow label="Refunds" value={formatMoney(preview.refunds)} color={c.refund} />
+              <RuleRow label="Already in Paishe" value={n(preview.already)} />
+              <RuleRow label="Not understood" value={n(preview.notUnderstood)} />
+              <RuleRow label="New payments to add" value={n(preview.newCount)} strong last />
               <T sub size={12} style={{ marginTop: 4 }}>
                 Totals are for the new payments, without self transfers and failed + reversed payments ({n(preview.leftOut)}).{' '}
                 {n(preview.personal)} personal chats were skipped and not read.
@@ -141,8 +133,8 @@ export default function HistoryScan() {
                 New payments are saved as &quot;Imported&quot;, not Pending. A backup is made on the phone first.
               </T>
               <Row style={{ gap: 8, marginTop: 12 }}>
-                <Btn title={busy ? 'Saving…' : 'Import'} primary disabled={busy} onPress={doImport} style={{ flex: 1 }} />
                 <Btn title="Cancel" disabled={busy} onPress={() => PaisheNative.scanCancel(active.id).then(reload)} style={{ flex: 1 }} />
+                <Btn title={busy ? 'Saving…' : 'Import'} primary disabled={busy} onPress={doImport} style={{ flex: 2 }} />
               </Row>
             </>
           )}

@@ -79,7 +79,7 @@ done
 shot h01-preview
 echo "---- preview ----"; cat "$OUT/h01.txt"
 grep -q "Check before saving" "$OUT/h01.txt" || fail "preview did not appear"
-NEW1=$(grep -o "New payments to add: [0-9,]*" "$OUT/h01.txt" | grep -o "[0-9,]*$" | tr -d ',')
+NEW1=$(grep -A1 -Fx '"New payments to add"' "$OUT/h01.txt" | tail -1 | tr -d '",')
 echo "new payments in first scan: $NEW1"
 if [ "$INSERTED" -eq 11 ]; then
   [ "$NEW1" = "6" ] || fail "expected 6 new payments from the fake old SMS, got $NEW1"
@@ -107,7 +107,7 @@ for i in $(seq 1 30); do
 done
 shot h03-second-scan
 echo "---- second preview ----"; cat "$OUT/h03.txt"
-NEW2=$(grep -o "New payments to add: [0-9,]*" "$OUT/h03.txt" | grep -o "[0-9,]*$" | tr -d ',')
+NEW2=$(grep -A1 -Fx '"New payments to add"' "$OUT/h03.txt" | tail -1 | tr -d '",')
 [ "$NEW2" = "0" ] || fail "second scan found $NEW2 new payments (should be 0)"
 tap "Cancel" || true
 

@@ -78,3 +78,11 @@ Small choices made while building, so nothing is a surprise later.
 - **Own tables** `statement_imports` and `statement_fills` (not the SMS scan's `imports`), so the scan's one-time offer and its "Past imports" list stay about SMS. A payment added by a statement has `stmt_import_id`; details filled into a payment that was already there are written to `statement_fills`, and **Undo** removes the added payments (except ones edited by hand) and puts the filled details back unless they were changed since.
 - **Possible duplicates** are skipped unless he taps Add on each one in the preview.
 - **Backup**: the SMS scan's local backup (`files/backups`) is made before every statement import.
+
+## v0.8.0: "Passbook" look
+- He picked design A from the design options (Dec 24). Cool paper, ink blue, ruled lines, IBM Plex Sans with Plex Mono for figures, on every screen and the popup.
+- **Fonts** (SIL OFL) live once in `modules/paishe-native/android/src/main/assets/fonts`, so React Native and the Kotlin popup load the same files. In JS pick a weight by `fontFamily` (`Fonts` in `theme.tsx`), never `fontWeight`.
+- **Dark theme** is a dark version of the same look; the drawn design is the Light one.
+- **Popup**: all categories in a three-column grid; Need / Want stamps sit above it. Type is behind "Debit ▾", the note behind "Add note".
+- **Home**: new "today" table. Insights and Transactions are ledger tables (Insights gained a Share column).
+
