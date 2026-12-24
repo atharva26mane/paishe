@@ -547,7 +547,10 @@ if OLD:
     goto('transactions')
     note('upgrade', 'new SMS is still caught after the update', 'ok' if any('ChaiPoint' in t for t in texts(dump())) else 'NOT CAUGHT')
 
-# popup over another app: it must save and leave that app in front
+# popup over another app: it must close and leave that app in front
+quit_all()  # empties the popup queue, so only the one asked for shows
+sh(f"am start -W -a android.intent.action.VIEW -d 'paishe://' {PKG}")
+time.sleep(2.5)
 sh('input keyevent KEYCODE_HOME')
 sh('am start -W -a android.intent.action.DIAL')  # not Settings: Android hides overlays there
 time.sleep(3)
