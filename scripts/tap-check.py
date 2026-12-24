@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tap every control on every screen (and the popup) on a CI emulator and list the ones that do nothing.
 
-usage: tap-check.py APK OUTDIR [--font 1.3] [--night]
+usage: tap-check.py APK OUTDIR [--font 1.3] [--night] [--nav3] [--old OLD_APK]
 
 A tap is "dead" when the screen looks the same before and after it. Some dead taps are expected
 (tapping the chip or tab that is already chosen), so the list is for reading, not a pass / fail.
@@ -16,6 +16,8 @@ import xml.etree.ElementTree as ET
 APK, OUT = sys.argv[1], sys.argv[2]
 FONT = sys.argv[sys.argv.index('--font') + 1] if '--font' in sys.argv else '1.0'
 NIGHT = '--night' in sys.argv
+NAV3 = '--nav3' in sys.argv  # three-button navigation bar, common on Samsung phones
+OLD = sys.argv[sys.argv.index('--old') + 1] if '--old' in sys.argv else None  # install this first, then APK over it
 PKG = 'com.paishe.app'
 W, H = 720, 1560  # 360 x 780 dp at density 320: the same dp size as his S23
 ROUTES = ['', 'transactions', 'reports', 'settings', 'pending', 'tx/1', 'tx/new', 'insights', 'owed',
@@ -101,7 +103,8 @@ def controls(tree):
         name = label(n)
         seen[name] = seen.get(name, 0) + 1
         out.append({'key': f'{name} #{seen[name]}', 'label': name, 'x': (x1 + x2) // 2, 'y': (y1 + y2) // 2,
-                    'w': x2 - x1, 'h': y2 - y1, 'enabled': n.get('enabled') == 'true', 'edit': edit})
+                    'w': x2 - x1, 'h': y2 - y1, 'enabled': n.get('enabled') == 'true', 'edit': edit,
+                    'chosen': n.get('selected') == 'true' or n.get('checked') == 'true'})
     return out
 
 
@@ -167,7 +170,25 @@ def note(where, what, outcome):
     print(f'RESULT | {where} | {what} | {outcome}', flush=True)
 
 
+def crash_report():
+    print(adb('logcat', '-d', '-b', 'crash')[-4000:])
+    lines = [l for l in adb('logcat', '-d', '-b', 'main,system,events').splitlines()
+             if re.search(r'am_crash|am_proc_died|am_kill|Fatal signal|has died|ANR in|lowmemorykiller|FATAL', l)
+             and ('paishe' in l.lower() or 'Fatal' in l or 'FATAL' in l)]
+    print('\n'.join(lines[-20:]), flush=True)
+
+
 def try_tap(where, ctl):
+    now = next((c for c in controls(dump()) if c['key'] == ctl['key']), None)
+    if now is None:
+        note(where, ctl['key'], 'ok (not on screen any more, the screen changed)')
+        return True
+    ctl = now
+    if not alive():
+        note(where, ctl['key'], 'APP NOT RUNNING before the tap')
+        crash_report()
+        return True
+    adb('logcat', '-b', 'all', '-c')
     before = raw()
     tap(ctl['x'], ctl['y'])
     time.sleep(1.2)
@@ -177,10 +198,14 @@ def try_tap(where, ctl):
         ok = changed(before, raw())
     if not alive():
         note(where, ctl['key'], 'CRASH')
-        print(adb('logcat', '-d', '-s', 'AndroidRuntime:E', 'ReactNativeJS:E')[-3000:])
-        adb('logcat', '-c')
+        crash_report()
         return True
-    note(where, ctl['key'], 'ok' if ok else f'DEAD at {ctl["x"]},{ctl["y"]} size {ctl["w"]}x{ctl["h"]} enabled={ctl["enabled"]}')
+    if ok:
+        note(where, ctl['key'], 'ok')
+    elif ctl['chosen'] or not ctl['enabled']:
+        note(where, ctl['key'], 'ok (already chosen or switched off)')
+    else:
+        note(where, ctl['key'], f'DEAD at {ctl["x"]},{ctl["y"]} size {ctl["w"]}x{ctl["h"]}')
     return ok
 
 
@@ -214,6 +239,80 @@ def crawl(where, reset, max_scrolls=3):
         if not changed(here, raw()):
             break
     print(f'INFO | {where}: {len(done)} controls tapped', flush=True)
+
+
+# ---------------- keyboard ----------------
+def edits(tree):
+    return [n for n in tree.iter('node') if n.get('package') == PKG and n.get('class', '').endswith('EditText')]
+
+
+def scroll_up():
+    sh(f'input swipe {W // 2} {int(H * 0.45)} {W // 2} {int(H * 0.15)} 300')
+    time.sleep(1)
+
+
+def keyboard_checks(route, opener=None, buttons=()):
+    """Every text box: does the keyboard open, can you see what you type, can you still reach the button."""
+    where = f'keyboard {route}'
+    seen = set()
+    for page in range(3):
+        def reset():
+            goto(route, page)
+            if opener:
+                tap_text(opener)
+        reset()
+        found = [(label(n), bounds(n)) for n in edits(dump())]
+        for i, (name, (x1, y1, x2, y2)) in enumerate(found):
+            key = f'{name}#{i}'
+            if key in seen or y2 - y1 < 16:
+                continue
+            seen.add(key)
+            reset()
+            tap((x1 + x2) // 2, (y1 + y2) // 2)
+            time.sleep(2)
+            top, shown = keyboard_top()
+            if not shown or top is None:
+                note(where, name, 'NO KEYBOARD')
+                continue
+            focused = next((n for n in edits(dump()) if n.get('focused') == 'true'), None)
+            if focused is None:
+                note(where, name, 'FIELD HIDDEN once the keyboard opened')
+                png(f'kb-{route.replace("/", "-")}-{len(seen)}')
+            else:
+                fy1, fy2 = bounds(focused)[1], bounds(focused)[3]
+                if fy2 > top + 4 or fy2 - fy1 < 16:
+                    note(where, name, f'FIELD UNDER KEYBOARD (field bottom {fy2}, keyboard top {top})')
+                    png(f'kb-{route.replace("/", "-")}-{len(seen)}')
+                else:
+                    note(where, name, 'ok')
+    if buttons:
+        goto(route)
+        if opener:
+            tap_text(opener)
+        first = next(iter(edits(dump())), None)
+        if first is None:
+            return
+        x1, y1, x2, y2 = bounds(first)
+        tap((x1 + x2) // 2, (y1 + y2) // 2)
+        time.sleep(2)
+        top = keyboard_top()[0]
+        for _ in range(6):
+            scroll_up()
+        tree = dump()
+        for b in buttons:
+            n = find(tree, b)
+            if n is None or (top is not None and bounds(n)[3] > top + 4):
+                note(where, f'button {b}', 'CANNOT REACH while typing')
+                png(f'kb-{route.replace("/", "-")}-button')
+            else:
+                note(where, f'button {b}', 'ok')
+
+
+KEYBOARD_SCREENS = [
+    ('tx/new', None, ()), ('tx/1', None, ('Save changes',)), ('ai-paste', None, ('Read reply',)),
+    ('own-names', None, ('Add name',)), ('categories', None, ()), ('transactions', 'Filters', ()),
+    ('insights', 'Dates…', ()), ('backup', None, ()), ('name-categories', None, ()),
+]
 
 
 # ---------------- popup ----------------
@@ -273,6 +372,38 @@ def popup_checks():
         note('popup', 'amount opens keyboard', 'ok' if keyboard_top()[1] else 'NO KEYBOARD')
         png('popup-keyboard')
         popup_fits('typing amount')
+
+    open_popup()
+    if tap_text('Edit amount', 2.5):
+        note('popup', 'pencil opens keyboard', 'ok' if keyboard_top()[1] else 'NO KEYBOARD')
+        popup_fits('typing amount with the pencil')
+
+    # typing in the popup: the box being typed in must be visible above the keyboard
+    for link, hint in (('Add note', 'Note (optional)'), ('Split with friends', 'Friend name')):
+        open_popup()
+        if not tap_text(link):
+            continue
+        time.sleep(2)
+        if link != 'Add note':
+            n = find(dump(), hint)
+            if n is None:
+                note('popup', f'{hint} box', 'NOT ON SCREEN after ' + link)
+                continue
+            x1, y1, x2, y2 = bounds(n)
+            tap((x1 + x2) // 2, (y1 + y2) // 2)
+            time.sleep(2.5)
+        top, shown = keyboard_top()
+        sh('input text Bus')
+        time.sleep(1)
+        box = next((n for n in edits(dump()) if 'Bus' in (n.get('text') or '')), None)
+        if not shown:
+            note('popup', f'{hint} box', 'NO KEYBOARD')
+        elif box is None or (top is not None and bounds(box)[3] > top + 4) or bounds(box)[3] - bounds(box)[1] < 16:
+            note('popup', f'{hint} box', 'TYPING WHERE YOU CANNOT SEE IT')
+        else:
+            note('popup', f'{hint} box', 'ok')
+        png(f'popup-typing-{link.split()[0].lower()}')
+        popup_fits(f'typing after {link}')
 
     for link, shot in (('Split with friends', 'popup-split'), ('Add note', 'popup-note')):
         open_popup()
@@ -350,19 +481,65 @@ sh(f'wm size {W}x{H}')
 sh('wm density 320')
 sh(f'settings put system font_scale {FONT}')
 sh(f'cmd uimode night {"yes" if NIGHT else "no"}')
-adb('install', '-r', '-g', APK, check=True, timeout=300)
-for p in ('RECEIVE_SMS', 'POST_NOTIFICATIONS'):
-    sh(f'pm grant {PKG} android.permission.{p}')
-sh(f'appops set {PKG} SYSTEM_ALERT_WINDOW allow')
-sh(f'dumpsys deviceidle whitelist +{PKG}')
-sh(f'monkey -p {PKG} -c android.intent.category.LAUNCHER 1')
-time.sleep(12)
+sh('settings put secure show_ime_with_hard_keyboard 1')
+if NAV3:
+    sh('cmd overlay enable com.android.internal.systemui.navbar.threebutton')
+    time.sleep(3)
+
+
+def set_up(apk):
+    adb('install', '-r', '-g', apk, check=True, timeout=300)
+    for p in ('RECEIVE_SMS', 'POST_NOTIFICATIONS'):
+        sh(f'pm grant {PKG} android.permission.{p}')
+    sh(f'appops set {PKG} SYSTEM_ALERT_WINDOW allow')
+    sh(f'dumpsys deviceidle whitelist +{PKG}')
+    sh(f'monkey -p {PKG} -c android.intent.category.LAUNCHER 1')
+    time.sleep(12)
+
+
+set_up(OLD or APK)
+
+# nothing saved yet: every screen must still open
+for r in ROUTES:
+    if r == 'tx/1':
+        continue
+    goto(r)
+    png(f'empty-{(r or "home").replace("/", "-")}')
+    note('empty', r or 'home', 'ok' if alive() and texts(dump()) else 'BLANK OR CRASHED')
+
 sh('input keyevent KEYCODE_HOME')
 sms('5556', 'Dear UPI user A/C X6337 debited by 45.00 on date 21Dec26 trf to HungerBox Refno 051484319274 If not u? call-1800111109 for other services-18001234-SBI.')
 sms('5557', 'ICICI Bank Acct XX497 debited for Rs 1,25,000.50 on 20-Dec-26; SHRI MAHALAXMI SUPER MARKET AND GENERAL STORES PRIVATE LIMITED credited. UPI:493299602039. Call 18002662 for dispute. SMS BLOCK 497 to 9215676766.')
 time.sleep(3)
 
-steps = [('popup', popup_checks)] + [(r or 'home', lambda r=r: crawl((r or 'home').replace('/', '-'), lambda page, r=r: goto(r, page))) for r in ROUTES] + [('flows', flows)]
+if OLD:
+    # answer one payment in the old app, then install the new one over it
+    open_popup(1)
+    tap_text('Need'), tap_text('Food'), tap_text('Save', 3)
+    quit_all()
+    set_up(APK)
+    goto('transactions')
+    png('after-upgrade')
+    seen = texts(dump())
+    kept = any('HungerBox' in t for t in seen) and any('Food' in t for t in seen) and any('MAHALAXMI' in t for t in seen)
+    note('upgrade', 'old payments and answers still there', 'ok' if alive() and kept else f'LOST: {seen[:30]}')
+    sms('5556', 'Dear UPI user A/C X6337 debited by 12.00 on date 22Dec26 trf to ChaiPoint Refno 051484319999 If not u? call-1800111109 for other services-18001234-SBI.')
+    goto('transactions')
+    note('upgrade', 'new SMS is still caught after the update', 'ok' if any('ChaiPoint' in t for t in texts(dump())) else 'NOT CAUGHT')
+
+# popup over another app: it must save and leave that app in front
+sh('input keyevent KEYCODE_HOME')
+sh('am start -W -a android.settings.SETTINGS')
+time.sleep(3)
+sh(f'am broadcast -a expo.modules.paishenative.ANSWER -n {PKG}/expo.modules.paishenative.receivers.ActionReceiver --el tx_id 2')
+time.sleep(2.5)
+png('popup-over-settings')
+shown = find(dump(), 'Save') is not None
+tap_text('Later', 2)
+front = sh('dumpsys activity activities | grep -m1 ResumedActivity')
+note('popup-over-app', 'Later closes it and the app below stays', 'ok' if shown and find(dump(), 'Later') is None and 'settings' in front.lower() else f'FAILED (shown={shown}, front={front.strip()})')
+
+steps = [('popup', popup_checks)] + [(f'keyboard {r}', lambda r=r, o=o, b=b: keyboard_checks(r, o, b)) for r, o, b in KEYBOARD_SCREENS] + [(r or 'home', lambda r=r: crawl((r or 'home').replace('/', '-'), lambda page, r=r: goto(r, page))) for r in ROUTES] + [('flows', flows)]
 start = time.time()
 for name, step in steps:
     try:
@@ -372,7 +549,7 @@ for name, step in steps:
         note(name, 'step', f'ERROR {e!r}')
 
 print('======== SUMMARY ========')
-bad = [r for r in RESULTS if r[2] != 'ok']
+bad = [r for r in RESULTS if not r[2].startswith('ok')]
 print(f'{len(RESULTS)} checks, {len(bad)} not ok')
 for where, what, outcome in bad:
     print(f'SUMMARY | {where} | {what} | {outcome}')
