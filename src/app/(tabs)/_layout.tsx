@@ -30,6 +30,7 @@ export default function TabsLayout() {
         tabBarActiveTintColor: c.accent,
         tabBarInactiveTintColor: c.sub,
         tabBarIconStyle: { display: 'none' },
+        tabBarHideOnKeyboard: true,
         tabBarItemStyle: { justifyContent: 'center', paddingHorizontal: 0 },
       }}>
       <Tabs.Screen name="index" options={{ title: 'Home', headerShown: false, tabBarLabel: label('Home') }} />

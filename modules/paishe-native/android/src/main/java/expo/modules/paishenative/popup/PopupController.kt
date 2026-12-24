@@ -18,8 +18,8 @@ import expo.modules.paishenative.core.Repo
  * - Several payments queue up; the card shows "1 of 3".
  * - Untouched for 60 s -> hides, payment stays Pending.
  * - The window is not focusable (so it doesn't steal keys from the app below) until the user taps a
- *   text field; then it becomes focusable, moves to the top of the screen (above the keyboard) and
- *   gets keyboard focus. Back / Save / Later make it non-focusable again.
+ *   text field; then it becomes focusable, moves to the top of the screen, gets shorter so it fits
+ *   above the keyboard, and takes keyboard focus. Done / Back / Save / Later make it non-focusable again.
  */
 object PopupController {
   private const val TAG = "PaishePopup"
@@ -33,6 +33,7 @@ object PopupController {
   private var appCtx: Context? = null
   private var card: PopupCard? = null
   private var touched = false
+  private var typingIn: View? = null
   var focusable = false
     private set
 
@@ -111,6 +112,7 @@ object PopupController {
       return false
     }
     val id = queue.first()
+    setFocusable(false) // a new card starts at the bottom, with no keyboard
     val c = PopupCard(app, repo, id, this)
     card = c
     c.setCounter(1, queue.size)
@@ -134,11 +136,13 @@ object PopupController {
     val app = appCtx ?: return
     if (focusable == on) return
     focusable = on
+    card?.setTyping(on)
     if (on) {
       p.flags = p.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
       p.gravity = Gravity.TOP
-      p.y = app.dp(32)
+      p.y = app.dp(4)
     } else {
+      typingIn = null
       val imm = app.getSystemService(InputMethodManager::class.java)
       imm?.hideSoftInputFromWindow(r.windowToken, 0)
       r.findFocus()?.clearFocus()
@@ -156,11 +160,32 @@ object PopupController {
   /** Called by a text field when tapped. */
   fun focusField(v: View) {
     onTouched()
+    typingIn = v
     setFocusable(true)
+    showKeyboard(v, 0)
+  }
+
+  /**
+   * The window only gets keyboard focus a moment after it is made focusable, and Android ignores the
+   * request before that. So keep asking for up to a second.
+   */
+  private fun showKeyboard(v: View, attempt: Int) {
     handler.postDelayed({
+      if (typingIn !== v || !v.isAttachedToWindow) return@postDelayed
       v.requestFocus()
-      appCtx?.getSystemService(InputMethodManager::class.java)?.showSoftInput(v, InputMethodManager.SHOW_IMPLICIT)
-    }, 120)
+      val imm = appCtx?.getSystemService(InputMethodManager::class.java)
+      val asked = v.hasWindowFocus() && imm?.showSoftInput(v, 0) == true
+      if (!asked && attempt < 10) {
+        showKeyboard(v, attempt + 1)
+      } else {
+        handler.postDelayed({
+          if (typingIn === v) {
+            imm?.showSoftInput(v, 0) // once more: right after the popup appears the first ask can be dropped
+            card?.reveal(v)
+          }
+        }, 300)
+      }
+    }, if (attempt == 0) 120L else 90L)
   }
 
   /** Saved: drop it from the queue and show the next one. */

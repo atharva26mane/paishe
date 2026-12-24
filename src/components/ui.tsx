@@ -126,14 +126,17 @@ export function Chip({ label, selected, onPress }: { label: string; selected?: b
   return (
     <Pressable
       onPress={onPress}
-      style={{
+      style={({ pressed }) => ({
+        opacity: pressed ? 0.6 : 1,
         backgroundColor: selected ? c.accent : c.chip,
+        minHeight: 40,
+        justifyContent: 'center',
         paddingVertical: 7,
         paddingHorizontal: 12,
         borderRadius: 4,
         marginRight: 6,
         marginBottom: 6,
-      }}>
+      })}>
       <Text style={{ color: selected ? c.onAccent : c.text, fontFamily: Fonts.semi, fontSize: 13 }}>{label}</Text>
     </Pressable>
   );
@@ -220,7 +223,9 @@ export function ListRow({
 export function Banner({ text, onPress }: { text: string; onPress?: () => void }) {
   const { c } = useTheme();
   return (
-    <Pressable onPress={onPress} style={{ backgroundColor: c.warnBg, padding: 12, borderRadius: 4, marginBottom: 10 }}>
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => ({ opacity: pressed && onPress ? 0.6 : 1, backgroundColor: c.warnBg, padding: 12, borderRadius: 4, marginBottom: 10 })}>
       <Text style={{ color: c.warnText, fontFamily: Fonts.semi }}>{text}</Text>
     </Pressable>
   );

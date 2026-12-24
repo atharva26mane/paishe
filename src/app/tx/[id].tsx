@@ -49,7 +49,7 @@ export default function TxEdit() {
       <Stack.Screen
         options={{
           headerRight: () => (
-            <Pressable accessibilityRole="button" accessibilityLabel="Delete payment" onPress={remove} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 }}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Delete payment" onPress={remove} style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1, minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 })}>
               <T bold size={14} color={c.danger}>Delete</T>
             </Pressable>
           ),

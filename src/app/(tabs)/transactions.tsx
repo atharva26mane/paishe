@@ -61,7 +61,7 @@ export default function Transactions() {
           accessibilityRole="button"
           accessibilityLabel="Add payment"
           onPress={() => router.push('/tx/new')}
-          style={{ width: 44, height: 44, borderRadius: 4, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center' }}>
+          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1, width: 44, height: 44, borderRadius: 4, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center' })}>
           <Text style={{ color: c.onAccent, fontSize: 26, lineHeight: 30, fontFamily: Fonts.regular }}>+</Text>
         </Pressable>
       </Row>

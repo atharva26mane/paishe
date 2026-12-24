@@ -1,6 +1,7 @@
 package expo.modules.paishenative.popup
 
 import android.content.Context
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.Editable
@@ -14,6 +15,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -33,6 +35,11 @@ import java.util.Date
 import java.util.Locale
 
 private const val NOTE_TAG = "paishe-note"
+private const val SPLIT_END_TAG = "paishe-split-end"
+
+/** Share of the screen height the scrolling part may take, and the whole popup while the keyboard is up. */
+private const val SCROLL_SHARE = 0.58
+private const val TYPING_SHARE = 0.47
 
 /** One payment card inside the overlay. Holds the answer state; rebuilds its body when a chip is tapped. */
 class PopupCard(
@@ -71,6 +78,8 @@ class PopupCard(
   private var noteOpen = false
   private val counter: TextView
   private val body = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+  private val screenHeight = ctx.resources.displayMetrics.heightPixels
+  private val scroll = MaxHeightScrollView(ctx, (screenHeight * SCROLL_SHARE).toInt())
   val view: View
 
   init {
@@ -100,12 +109,12 @@ class PopupCard(
       minWidth = ctx.dp(44)
       minHeight = ctx.dp(40)
       contentDescription = "Close"
+      showPress()
       setOnClickListener { controller.later() }
     }
     header.addView(close)
     cardBox.addView(header)
 
-    val scroll = MaxHeightScrollView(ctx, (ctx.resources.displayMetrics.heightPixels * 0.58).toInt())
     scroll.addView(body)
     scroll.lp(MATCH_PARENT, WRAP_CONTENT)
     cardBox.addView(scroll)
@@ -137,6 +146,24 @@ class PopupCard(
     parts.add(if (tx.source == "NOTIFICATION") "UPI app" else tx.source)
     parts.add(time)
     counter.text = parts.joinToString(" · ")
+  }
+
+  /**
+   * While the keyboard is up, shrink the scrolling part so the whole popup, Save and Later included,
+   * stays above the keyboard. The overlay window is never resized by Android, so we do it here.
+   */
+  fun setTyping(on: Boolean) {
+    val chrome = view.height - scroll.height // header, buttons and edges: they keep their size
+    scroll.maxHeightPx = if (on) {
+      ((screenHeight * TYPING_SHARE).toInt() - chrome).coerceAtLeast(ctx.dp(120))
+    } else {
+      (screenHeight * SCROLL_SHARE).toInt()
+    }
+  }
+
+  /** Scroll so this view can be seen. */
+  fun reveal(v: View) {
+    if (v.isAttachedToWindow) v.requestRectangleOnScreen(Rect(0, 0, v.width, v.height), false)
   }
 
   private fun suggestedCategory(t: TxType): Long? {
@@ -238,6 +265,8 @@ class PopupCard(
   }
 
   private fun rebuild() {
+    // a tap on a choice while typing ends the typing: the box it was in is about to be replaced
+    if (controller.focusable && body.findFocus() != null) controller.setFocusable(false)
     body.removeAllViews()
 
     // Amount (editable) and type (in case the parser got it wrong)
@@ -266,7 +295,11 @@ class PopupCard(
       minWidth = ctx.dp(40)
       minHeight = ctx.dp(44)
       contentDescription = "Edit amount"
-      setOnClickListener { controller.focusField(amountField) }
+      showPress()
+      setOnClickListener {
+        amountField.setSelection(amountField.text.length)
+        controller.focusField(amountField)
+      }
     })
     amountRow.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
     amountRow.addView(ctx.label("${typeName(type)} ▾", pal, 13f, bold = true).apply {
@@ -274,6 +307,7 @@ class PopupCard(
       minHeight = ctx.dp(40)
       setPadding(ctx.dp(12), ctx.dp(6), ctx.dp(12), ctx.dp(6))
       background = rounded(pal.card, ctx.dp(4).toFloat(), pal.border, ctx.dp(1))
+      showPress()
       setOnClickListener { typeOpen = !typeOpen; rebuild() }
     })
     amountRow.lp(MATCH_PARENT, WRAP_CONTENT)
@@ -357,6 +391,8 @@ class PopupCard(
         rebalanceSplits(updateFields = false)
         errorText = null
         rebuild()
+        // the friend boxes open below the fold: bring them into view
+        if (splitOn) body.postDelayed({ body.findViewWithTag<View>(SPLIT_END_TAG)?.let { reveal(it) } }, 60)
       })
     }
     links.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
@@ -406,7 +442,11 @@ class PopupCard(
         }
       }
       val remove = ctx.label("✕", pal, 18f, color = pal.sub).apply {
-        setPadding(ctx.dp(10), ctx.dp(6), ctx.dp(4), ctx.dp(6))
+        gravity = Gravity.CENTER
+        minWidth = ctx.dp(44)
+        minHeight = ctx.dp(44)
+        contentDescription = "Remove friend"
+        showPress()
         setOnClickListener {
           splits.removeAt(i)
           if (splits.isEmpty()) splitOn = false
@@ -421,6 +461,7 @@ class PopupCard(
       body.addView(line)
     }
     val actions = FlowLayout(ctx)
+    actions.tag = SPLIT_END_TAG
     actions.setPadding(0, ctx.dp(6), 0, 0)
     actions.addView(ctx.chip("+ Add friend", pal, false) {
       splits.add(SplitRow("", "", false))
@@ -477,8 +518,15 @@ class PopupCard(
       override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
       override fun afterTextChanged(s: Editable?) = onChange(s?.toString() ?: "")
     })
+    // Ask for the keyboard when the finger lifts. Doing it on touch-down moved the popup to the top
+    // while the finger was still on the box, so the tap was lost (and so was a scroll that began there).
     e.setOnTouchListener { v, ev ->
-      if (ev.actionMasked == MotionEvent.ACTION_DOWN && !controller.focusable) controller.focusField(v)
+      if (ev.actionMasked == MotionEvent.ACTION_UP) controller.focusField(v)
+      false
+    }
+    e.imeOptions = EditorInfo.IME_ACTION_DONE
+    e.setOnEditorActionListener { _, action, _ ->
+      if (action == EditorInfo.IME_ACTION_DONE) controller.setFocusable(false)
       false
     }
   }

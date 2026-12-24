@@ -98,7 +98,8 @@ export default function StatementImportScreen() {
 
   async function cancel() {
     await PaisheStatement.discard();
-    router.back();
+    if (router.canGoBack()) router.back();
+    else router.replace('/');
   }
 
   async function importNow() {
