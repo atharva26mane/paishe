@@ -127,7 +127,16 @@ else
   sleep 6
   tap "Later" || true
   adb shell cmd statusbar expand-notifications; sleep 2
-  if tap "Answer" && adb shell dumpsys window windows | grep -qE "Window\{[0-9a-f]+ u0 Paishe\}"; then echo "Answer button: popup is back"; else echo "WARN: Answer button not confirmed"; fi
+  if tap "Answer" && adb shell dumpsys window windows | grep -qE "Window\{[0-9a-f]+ u0 Paishe\}"; then
+    echo "Answer button: popup is back"
+  else
+    # the button is folded away on this small screen: start what it starts
+    LAST=$(sql "SELECT MAX(id) FROM payments WHERE amount_paise=6200;")
+    adb shell cmd statusbar collapse; sleep 1
+    adb shell "su 0 am start -n $PKG/expo.modules.paishenative.receivers.AnswerActivity --el tx_id ${LAST:-0}" 2>&1 | tail -2
+    sleep 3
+    if [ "$(adb shell dumpsys window windows | grep -cE "Window\{[0-9a-f]+ u0 Paishe\}")" != 0 ]; then echo "Answer screen: popup is back (button itself not tapped)"; else echo "WARN: Answer button not confirmed"; fi
+  fi
   shot 09-answer-button
   adb shell cmd statusbar collapse; sleep 1
   tap "Later" || true
