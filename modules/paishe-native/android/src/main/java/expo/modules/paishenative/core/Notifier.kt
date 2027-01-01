@@ -7,10 +7,12 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.provider.Settings
+import android.os.Bundle
+import android.util.Log
 import expo.modules.paishenative.R
 import expo.modules.paishenative.logic.Money
 import expo.modules.paishenative.receivers.ActionReceiver
+import expo.modules.paishenative.receivers.AnswerActivity
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -40,39 +42,60 @@ object Notifier {
 
   fun notifId(txId: Long) = (1000 + txId % 1_000_000).toInt()
 
-  fun openAppIntent(ctx: Context, path: String, requestCode: Int): PendingIntent {
-    val i = Intent(Intent.ACTION_VIEW, Uri.parse("paishe://$path")).apply {
-      setPackage(ctx.packageName)
-      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-    }
-    return PendingIntent.getActivity(ctx, requestCode, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+  /** Opens a screen of the app. */
+  fun appIntent(ctx: Context, path: String): Intent = Intent(Intent.ACTION_VIEW, Uri.parse("paishe://$path")).apply {
+    setPackage(ctx.packageName)
+    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
   }
+
+  fun openAppIntent(ctx: Context, path: String, requestCode: Int): PendingIntent =
+    PendingIntent.getActivity(ctx, requestCode, appIntent(ctx, path), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+  // What a notification of ours is about, kept inside it, so [tidy] can tell when it no longer applies.
+  private const val X_KIND = "paishe.kind"
+  private const val X_CREATED = "paishe.created"
+  private const val X_SHOWS = "paishe.shows"
+  private const val KIND_PAYMENT = "payment"
+  private const val KIND_ASK = "ask"
+  private const val KIND_CHECK = "check"
+
+  private fun builder(ctx: Context, tx: TxRow, kind: String, shows: String) = Notification.Builder(ctx, CH_PAYMENTS)
+    .setSmallIcon(R.drawable.paishe_notif)
+    .setAutoCancel(true)
+    .setOnlyAlertOnce(true)
+    .addExtras(
+      Bundle().apply {
+        putString(X_KIND, kind)
+        putLong(X_CREATED, tx.createdAt)
+        putString(X_SHOWS, shows)
+      },
+    )
+
+  private fun time(t: TxRow) = SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date(t.occurredAt))
+
+  private fun line(t: TxRow) = "${Money.headline(t.type, t.amountPaise, t.merchant)} · ${time(t)}"
+
+  private fun paymentText(tx: TxRow) = listOfNotNull(tx.accountLast4?.let { "A/c $it" }, time(tx), "Tap Answer to add details").joinToString(" · ")
+
+  private fun paymentShows(tx: TxRow) = Money.headline(tx.type, tx.amountPaise, tx.merchant) + "|" + paymentText(tx)
+
+  private fun askShows(tx: TxRow, candidates: List<TxRow>) = (listOf(tx) + candidates).joinToString("|") { "${it.id} ${line(it)}" }
 
   fun postPayment(ctx: Context, tx: TxRow) {
     try {
       ensureChannels(ctx)
       val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-      val time = SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date(tx.occurredAt))
-      val sub = listOfNotNull(tx.accountLast4?.let { "A/c $it" }, time, "Tap Answer to add details").joinToString(" · ")
-      val open = openAppIntent(ctx, "tx/${tx.id}", notifId(tx.id))
-      val answer = if (Settings.canDrawOverlays(ctx)) {
-        val i = Intent(ctx, ActionReceiver::class.java).apply {
-          action = ActionReceiver.ACTION_ANSWER
-          putExtra(ActionReceiver.EXTRA_TX_ID, tx.id)
-        }
-        PendingIntent.getBroadcast(ctx, notifId(tx.id), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-      } else {
-        open
+      val answer = Intent(ctx, AnswerActivity::class.java).apply {
+        putExtra(ActionReceiver.EXTRA_TX_ID, tx.id)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
       }
-      val n = Notification.Builder(ctx, CH_PAYMENTS)
-        .setSmallIcon(R.drawable.paishe_notif)
+      val answerIntent = PendingIntent.getActivity(ctx, notifId(tx.id), answer, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+      val n = builder(ctx, tx, KIND_PAYMENT, paymentShows(tx))
         .setContentTitle(Money.headline(tx.type, tx.amountPaise, tx.merchant))
-        .setContentText(sub)
-        .setContentIntent(open)
-        .setAutoCancel(true)
-        .setOnlyAlertOnce(true)
+        .setContentText(paymentText(tx))
+        .setContentIntent(openAppIntent(ctx, "tx/${tx.id}", notifId(tx.id)))
         .setCategory(Notification.CATEGORY_REMINDER)
-        .addAction(Notification.Action.Builder(null, "Answer", answer).build())
+        .addAction(Notification.Action.Builder(null, "Answer", answerIntent).build())
         .build()
       nm.notify(notifId(tx.id), n)
     } catch (_: SecurityException) {
@@ -80,36 +103,38 @@ object Notifier {
     }
   }
 
-  /** A filled-in detail: same notification, no second ring. Only if it is still there. */
+  private fun kindOf(n: Notification): String = n.extras?.getString(X_KIND) ?: KIND_PAYMENT
+
+  /** A filled-in detail: same notification, no second ring. Only if it is still there, and never over an open question. */
   fun updatePayment(ctx: Context, tx: TxRow) {
     val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-    if (nm.activeNotifications.any { it.id == notifId(tx.id) }) postPayment(ctx, tx)
+    if (nm.activeNotifications.any { it.id == notifId(tx.id) && kindOf(it.notification) == KIND_PAYMENT }) postPayment(ctx, tx)
   }
 
   /** "Same payment?" for an alert that might be one already saved. */
-  fun postSamePayment(ctx: Context, tx: TxRow, candidates: List<TxRow>) {
+  fun postSamePayment(ctx: Context, tx: TxRow, candidates: List<TxRow>) = ask(ctx, tx, candidates, pickDetails = false)
+
+  /** He said "Same payment", but both have details that disagree: the app has to ask which to keep. */
+  fun postPickDetails(ctx: Context, tx: TxRow, candidates: List<TxRow>) = ask(ctx, tx, candidates, pickDetails = true)
+
+  private fun ask(ctx: Context, tx: TxRow, candidates: List<TxRow>, pickDetails: Boolean) {
     val first = candidates.firstOrNull() ?: return
     try {
       ensureChannels(ctx)
       val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-      val time = SimpleDateFormat("h:mm a", Locale.ENGLISH)
-      fun line(t: TxRow) = "${Money.headline(t.type, t.amountPaise, t.merchant)} · ${time.format(Date(t.occurredAt))}"
       val text = when {
-        first.deleted -> "Looks like one you deleted. Not counted until you answer."
+        pickDetails -> "You gave them different details. Tap to pick which to keep."
         candidates.size > 1 -> "It could be one of ${candidates.size} payments. Counted once until you pick."
+        first.deleted -> "Looks like one you deleted. Not counted until you answer."
         else -> "Saved: ${line(first)}. Counted once until you answer."
       }
-      val open = openAppIntent(ctx, "review", notifId(tx.id))
-      val b = Notification.Builder(ctx, CH_PAYMENTS)
-        .setSmallIcon(R.drawable.paishe_notif)
+      val b = builder(ctx, tx, KIND_ASK, askShows(tx, candidates))
         .setContentTitle("Same payment? ${line(tx)}")
         .setContentText(text)
         .setStyle(Notification.BigTextStyle().bigText(text))
-        .setContentIntent(open)
-        .setAutoCancel(true)
-        .setOnlyAlertOnce(true)
-      if (candidates.size == 1) {
-        for ((label, same) in listOf("Same" to true, "Different" to false)) {
+        .setContentIntent(openAppIntent(ctx, "review", notifId(tx.id)))
+      if (candidates.size == 1 && !pickDetails) {
+        for ((label, same) in listOf("Same payment" to true, "Different payments" to false)) {
           val i = Intent(ctx, ActionReceiver::class.java).apply {
             action = if (same) ActionReceiver.ACTION_SAME else ActionReceiver.ACTION_DIFFERENT
             putExtra(ActionReceiver.EXTRA_TX_ID, tx.id)
@@ -129,44 +154,64 @@ object Notifier {
     try {
       ensureChannels(ctx)
       val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-      val n = Notification.Builder(ctx, CH_PAYMENTS)
-        .setSmallIcon(R.drawable.paishe_notif)
+      val n = builder(ctx, tx, KIND_CHECK, "")
         .setContentTitle("Is this real? ${Money.headline(tx.type, tx.amountPaise, tx.merchant)}")
         .setContentText("From a sender Paishe doesn't know. Not counted until you check.")
         .setContentIntent(openAppIntent(ctx, "review", notifId(tx.id)))
-        .setAutoCancel(true)
-        .setOnlyAlertOnce(true)
         .build()
       nm.notify(notifId(tx.id), n)
     } catch (_: SecurityException) {
     }
   }
 
-  /** Takes away notifications that no longer apply. */
+  /** Takes away notifications that no longer apply, and corrects the ones that say something old. Never rings. */
   fun tidy(ctx: Context) {
     try {
       val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
       val repo = Repo(ctx)
       for (n in nm.activeNotifications) {
         if (n.id == REMINDER_ID) {
-          if (repo.pendingCount() == 0) nm.cancel(REMINDER_ID)
+          val pending = repo.pendingCount()
+          if (pending == 0) nm.cancel(REMINDER_ID)
+          else if (n.notification.extras?.getString(X_SHOWS) != pending.toString()) postReminder(ctx, pending, ring = false)
           continue
         }
         if (n.id < 1000) continue
-        val tx = repo.getTx((n.id - 1000).toLong()) ?: run { nm.cancel(n.id); null } ?: continue
-        val waiting = tx.live && (tx.held || tx.status == "PENDING")
-        if (!waiting) nm.cancel(n.id)
+        val x = n.notification.extras
+        val tx = repo.getTx((n.id - 1000).toLong())
+        val created = x?.getLong(X_CREATED, 0L) ?: 0L
+        // after a restore the same number can be another payment
+        if (tx == null || !tx.live || (created != 0L && created != tx.createdAt)) {
+          nm.cancel(n.id)
+          continue
+        }
+        val shows = x?.getString(X_SHOWS)
+        when (kindOf(n.notification)) {
+          KIND_ASK -> {
+            val candidates = repo.openCandidates(tx.id).mapNotNull { repo.getTx(it) }
+            if (candidates.isNotEmpty()) {
+              if (shows != askShows(tx, candidates)) postSamePayment(ctx, tx, candidates)
+            } else if (tx.held) {
+              postCheck(ctx, tx)
+            } else if (tx.status == "PENDING") {
+              postPayment(ctx, tx)
+            } else {
+              nm.cancel(n.id)
+            }
+          }
+          KIND_CHECK -> if (!tx.held) { if (tx.status == "PENDING") postPayment(ctx, tx) else nm.cancel(n.id) }
+          else -> if (tx.status != "PENDING") nm.cancel(n.id) else if (shows != paymentShows(tx)) postPayment(ctx, tx)
+        }
       }
-    } catch (_: Throwable) {
+    } catch (t: Throwable) {
+      Log.e("PaisheNotifier", "tidy failed", t)
     }
   }
 
   /** Opens Needs review. Android may refuse from the background; the notification stays then. */
   fun openReview(ctx: Context) {
     try {
-      ctx.startActivity(
-        Intent(Intent.ACTION_VIEW, Uri.parse("paishe://review")).setPackage(ctx.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-      )
+      ctx.startActivity(appIntent(ctx, "review"))
     } catch (_: Throwable) {
     }
   }
@@ -175,10 +220,20 @@ object Notifier {
     ctx.getSystemService(NotificationManager::class.java)?.cancel(notifId(txId))
   }
 
-  fun postReminder(ctx: Context, pending: Int) {
+  /** False while notifications (or only the reminders) are switched off in Android's settings. */
+  fun canRemind(ctx: Context): Boolean = try {
+    ensureChannels(ctx)
+    val nm = ctx.getSystemService(NotificationManager::class.java)
+    nm != null && nm.areNotificationsEnabled() && nm.getNotificationChannel(CH_REMINDERS)?.importance != NotificationManager.IMPORTANCE_NONE
+  } catch (_: Throwable) {
+    false
+  }
+
+  /** Returns whether it could be shown. */
+  fun postReminder(ctx: Context, pending: Int, ring: Boolean = true): Boolean {
+    if (!canRemind(ctx)) return false
     try {
-      ensureChannels(ctx)
-      val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+      val nm = ctx.getSystemService(NotificationManager::class.java) ?: return false
       val text = if (pending == 1) "1 payment waiting for details" else "$pending payments waiting for details"
       val n = Notification.Builder(ctx, CH_REMINDERS)
         .setSmallIcon(R.drawable.paishe_notif)
@@ -186,9 +241,13 @@ object Notifier {
         .setContentText(text)
         .setContentIntent(openAppIntent(ctx, "pending", REMINDER_ID))
         .setAutoCancel(true)
+        .setOnlyAlertOnce(!ring)
+        .addExtras(Bundle().apply { putString(X_SHOWS, pending.toString()) })
         .build()
       nm.notify(REMINDER_ID, n)
+      return true
     } catch (_: SecurityException) {
+      return false
     }
   }
 }

@@ -22,6 +22,19 @@ object Pipeline {
   private const val TAG = "PaishePipeline"
   val executor = Executors.newSingleThreadExecutor()
   private val main = Handler(Looper.getMainLooper())
+  /** One alert at a time, also for "Simulate", which doesn't come in on [executor]. */
+  private val oneAlert = Any()
+
+  /** Runs on the main thread. A popup problem must never take the app (and detection) down. */
+  fun onMain(block: () -> Unit) {
+    main.post {
+      try {
+        block()
+      } catch (t: Throwable) {
+        Log.e(TAG, "popup failed", t)
+      }
+    }
+  }
 
   data class Result(val kind: String, val txId: Long? = null, val message: String)
 
@@ -42,8 +55,12 @@ object Pipeline {
   /** [quiet]: no popup (an old notification found in the shade). */
   fun process(context: Context, alert: Alert, quiet: Boolean = false): Result {
     val ctx = context.applicationContext
-    val out = Repo(ctx).ledger.ingest(alert)
-    show(ctx, out, quiet)
+    val out = synchronized(oneAlert) { Repo(ctx).ledger.ingest(alert) }
+    try {
+      show(ctx, out, quiet)
+    } catch (t: Throwable) {
+      Log.e(TAG, "saved, but could not show it", t)
+    }
     val result = describe(out)
     Log.i(TAG, "${alert.source}: ${result.message}")
     return result
@@ -53,7 +70,8 @@ object Pipeline {
   fun retryUnfinished(context: Context) {
     val ctx = context.applicationContext
     val ledger = Repo(ctx).ledger
-    for (id in ledger.unfinished()) show(ctx, ledger.process(id), quiet = true)
+    val done = synchronized(oneAlert) { ledger.unfinished().map { ledger.process(it) } }
+    for (out in done) show(ctx, out, quiet = true)
   }
 
   private fun show(ctx: Context, out: Outcome, quiet: Boolean) {
@@ -72,11 +90,11 @@ object Pipeline {
       // a possible match never gets a second full popup: a small question instead
       Kind.ASK -> if (tx != null) {
         Notifier.postSamePayment(ctx, tx, out.candidates.mapNotNull { repo.getTx(it) })
-        main.post { PopupController.askSame(ctx, tx.id, out.candidates) }
+        onMain { PopupController.askSame(ctx, tx.id, out.candidates) }
         Reminders.reschedule(ctx)
       }
       Kind.JOINED, Kind.REPEAT -> if (tx != null && tx.live) {
-        main.post { PopupController.joined(ctx, tx.id) }
+        onMain { PopupController.joined(ctx, tx.id) }
         if (tx.status == "PENDING" && !tx.held && out.kind == Kind.JOINED) Notifier.updatePayment(ctx, tx)
       }
       else -> {}
@@ -90,7 +108,7 @@ object Pipeline {
    */
   fun afterChange(context: Context, what: String) {
     val ctx = context.applicationContext
-    main.post { PopupController.sync(ctx) }
+    onMain { PopupController.sync(ctx) }
     Notifier.tidy(ctx)
     Reminders.reschedule(ctx)
     DataBus.changed(what)
@@ -106,30 +124,27 @@ object Pipeline {
     val result = repo.ledger.decidePair(a, b, same, keepId)
     Log.i(TAG, "same payment answer: ${result.javaClass.simpleName}")
     when (result) {
-      is Decided.Joined -> {
-        Notifier.cancelPayment(ctx, result.dropId)
-        repo.getTx(result.keepId)?.let { if (it.live && it.status == "PENDING") Notifier.updatePayment(ctx, it) else Notifier.cancelPayment(ctx, it.id) }
-      }
+      // afterChange turns a "Same payment?" that is answered back into the payment's own notification
+      is Decided.Joined -> Notifier.cancelPayment(ctx, result.dropId)
       is Decided.Different -> for (id in result.released) {
-        repo.getTx(id)?.let { if (it.live && it.status == "PENDING") Notifier.postPayment(ctx, it) else Notifier.cancelPayment(ctx, it.id) }
+        repo.getTx(id)?.let { if (it.live && it.status == "PENDING" && repo.openCandidates(id).isEmpty()) Notifier.postPayment(ctx, it) }
       }
-      is Decided.Conflict -> Notifier.openReview(ctx)
+      is Decided.Conflict -> {
+        // from a notification button Android may not let the app open: the notification says what to do
+        repo.getTx(maxOf(a, b))?.let { Notifier.postPickDetails(ctx, it, repo.openCandidates(it.id).mapNotNull { c -> repo.getTx(c) }) }
+        Notifier.openReview(ctx)
+      }
       Decided.Gone -> {}
     }
     afterChange(ctx, "review")
     return result
   }
 
-  fun showPopup(context: Context, txId: Long) {
+  /** [asked]: he tapped for this very payment, so it goes first. */
+  fun showPopup(context: Context, txId: Long, asked: Boolean = false) {
     val ctx = context.applicationContext
     if (!Settings.canDrawOverlays(ctx)) return
-    main.post {
-      try {
-        PopupController.enqueue(ctx, txId)
-      } catch (t: Throwable) {
-        Log.e(TAG, "popup failed", t)
-      }
-    }
+    onMain { PopupController.enqueue(ctx, txId, asked) }
   }
 
   private fun reasonText(r: String?) = when (r) {

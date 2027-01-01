@@ -33,12 +33,16 @@ data class TxRow(
   /** Not counted until he answers a question about it. */
   val held: Boolean = false,
   val updatedAt: Long = 0,
+  val createdAt: Long = 0,
 ) {
   /** Still on his lists: not deleted and not joined into another payment. */
   val live get() = !deleted && mergedInto == null
 }
 
 data class FriendDue(val friend: String, val duePaise: Long)
+
+/** "Same payment?": [newId] might be any one of [candidates] (the closest in time first). */
+data class Question(val newId: Long, val candidates: List<Long>)
 
 /** The edit screen's and popup's answer as the app sends it. */
 fun answerFromJson(j: JSONObject): Answer {
@@ -93,7 +97,7 @@ class Repo(context: Context) {
   fun getTx(id: Long): TxRow? =
     db.rawQuery(
       "SELECT id,type,amount_paise,merchant,account_last4,upi_ref,source,sender,occurred_at,category_id,need_want,note,status,suggested_role," +
-        "deleted_at,merged_into,held,updated_at FROM transactions WHERE id=?",
+        "deleted_at,merged_into,held,updated_at,created_at FROM transactions WHERE id=?",
       arrayOf(id.toString()),
     ).use { c ->
       if (!c.moveToFirst()) null else TxRow(
@@ -102,8 +106,44 @@ class Repo(context: Context) {
         occurredAt = c.getLong(8), categoryId = c.getLongOrNull(9), needWant = c.getStringOrNull(10), note = c.getStringOrNull(11),
         status = c.getString(12), suggestedRole = c.getStringOrNull(13),
         deleted = !c.isNull(14), mergedInto = c.getLongOrNull(15), held = c.getInt(16) == 1, updatedAt = c.getLong(17),
+        createdAt = c.getLong(18),
       )
     }
+
+  /** What friends owe for this payment: name to paise. */
+  fun splitsOf(txId: Long): List<Pair<String, Long>> =
+    db.rawQuery("SELECT friend, amount_paise FROM owed WHERE origin_tx_id=? AND direction='THEY_OWE' ORDER BY id", arrayOf(txId.toString())).use { c ->
+      val out = mutableListOf<Pair<String, Long>>()
+      while (c.moveToNext()) out.add(c.getString(0) to c.getLong(1))
+      out
+    }
+
+  /** Who told Paishe about this payment: (source, sender), first alert first. */
+  fun alertSenders(txId: Long): List<Pair<String, String?>> =
+    db.rawQuery("SELECT source, sender FROM evidence WHERE tx_id=? ORDER BY id", arrayOf(txId.toString())).use { c ->
+      val out = LinkedHashSet<Pair<String, String?>>()
+      while (c.moveToNext()) out.add(c.getString(0) to c.getStringOrNull(1))
+      out.toList()
+    }
+
+  /** Saved payments [txId] might be, still waiting for his answer. */
+  fun openCandidates(txId: Long): List<Long> = ids(
+    "SELECT a.id FROM pairs p JOIN transactions a ON a.id=p.tx_a JOIN transactions b ON b.id=p.tx_b " +
+      "WHERE p.tx_b=? AND p.status='OPEN' AND a.merged_into IS NULL AND b.merged_into IS NULL ORDER BY ABS(a.occurred_at-b.occurred_at), a.id",
+    txId,
+  )
+
+  /** Open "Same payment?" questions this payment is part of, on either side. */
+  fun questionsFor(txId: Long): List<Question> {
+    val newer = ids("SELECT p.tx_b FROM pairs p JOIN transactions b ON b.id=p.tx_b WHERE p.tx_a=? AND p.status='OPEN' AND b.merged_into IS NULL ORDER BY p.tx_b", txId)
+    return (listOf(txId) + newer).map { Question(it, openCandidates(it)) }.filter { it.candidates.isNotEmpty() }
+  }
+
+  private fun ids(sql: String, id: Long): List<Long> = db.rawQuery(sql, arrayOf(id.toString())).use { c ->
+    val out = mutableListOf<Long>()
+    while (c.moveToNext()) out.add(c.getLong(0))
+    out
+  }
 
   fun categories(kind: String): List<Cat> =
     db.rawQuery("SELECT id,kind,name,role,skip_totals FROM categories WHERE kind=? ORDER BY sort_order, id", arrayOf(kind)).use { c ->
@@ -147,6 +187,11 @@ class Repo(context: Context) {
   fun oldestUnremindedPending(): Long? =
     db.rawQuery("SELECT MIN(created_at) FROM payments WHERE status='PENDING' AND reminded=0 AND held=0", null).use {
       if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
+    }
+
+  fun dueForReminder(cutoff: Long): Int =
+    db.rawQuery("SELECT COUNT(*) FROM payments WHERE status='PENDING' AND reminded=0 AND held=0 AND created_at<=?", arrayOf(cutoff.toString())).use {
+      if (it.moveToFirst()) it.getInt(0) else 0
     }
 
   fun markRemindedUpTo(cutoff: Long): Int {

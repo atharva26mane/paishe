@@ -1,8 +1,11 @@
 package expo.modules.paishenative.receivers
 
+import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
+import android.provider.Settings
 import android.provider.Telephony
 import android.util.Log
 import expo.modules.paishenative.core.Notifier
@@ -37,7 +40,13 @@ class SmsReceiver : BroadcastReceiver() {
     val app = context.applicationContext
     Pipeline.executor.execute {
       try {
-        for ((from, body) in bySender) Pipeline.process(app, Alert(Sources.SMS, from, body.toString(), receivedAt = received, sentAt = sent))
+        for ((from, body) in bySender) {
+          try {
+            Pipeline.process(app, Alert(Sources.SMS, from, body.toString(), receivedAt = received, sentAt = sent))
+          } catch (t: Throwable) {
+            Log.e("PaisheSms", "one message failed", t) // the others still count
+          }
+        }
         ScanRunner.resume(app) // an unfinished old-messages scan continues
       } catch (t: Throwable) {
         Log.e("PaisheSms", "process failed", t)
@@ -48,10 +57,29 @@ class SmsReceiver : BroadcastReceiver() {
   }
 }
 
-/** Notification buttons: "Answer" shows the popup; "Same" / "Different" answer "Same payment?". */
+/**
+ * "Answer" on a payment notification. An activity that shows nothing itself, because Android lets a
+ * notification open the app only from an activity, and because this also closes the notification
+ * shade that would cover the popup. Without "Display over other apps" it opens the payment in the app.
+ */
+class AnswerActivity : Activity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    try {
+      val id = intent?.getLongExtra(ActionReceiver.EXTRA_TX_ID, -1L) ?: -1L
+      if (id > 0) {
+        if (Settings.canDrawOverlays(this)) Pipeline.showPopup(this, id, asked = true) else startActivity(Notifier.appIntent(this, "tx/$id"))
+      }
+    } catch (t: Throwable) {
+      Log.e("PaisheAction", "answer failed", t)
+    }
+    finish()
+  }
+}
+
+/** Notification buttons: "Same payment" / "Different payments". */
 class ActionReceiver : BroadcastReceiver() {
   companion object {
-    const val ACTION_ANSWER = "expo.modules.paishenative.ANSWER"
     const val ACTION_SAME = "expo.modules.paishenative.SAME"
     const val ACTION_DIFFERENT = "expo.modules.paishenative.DIFFERENT"
     const val EXTRA_TX_ID = "tx_id"
@@ -61,10 +89,6 @@ class ActionReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     val id = intent.getLongExtra(EXTRA_TX_ID, -1)
     if (id <= 0) return
-    if (intent.action == ACTION_ANSWER) {
-      Pipeline.showPopup(context, id)
-      return
-    }
     val other = intent.getLongExtra(EXTRA_OTHER_ID, -1)
     if (other <= 0 || (intent.action != ACTION_SAME && intent.action != ACTION_DIFFERENT)) return
     val pending = goAsync()
@@ -110,6 +134,7 @@ class BootReceiver : BroadcastReceiver() {
     Pipeline.executor.execute {
       try {
         Notifier.ensureChannels(app)
+        Notifier.tidy(app) // notifications from before an update get today's buttons
         Reminders.reschedule(app)
         Pipeline.retryUnfinished(app)
         ScanRunner.resume(app)

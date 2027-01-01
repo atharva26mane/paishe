@@ -93,3 +93,14 @@ Small choices made while building, so nothing is a surprise later.
 - **Notifications** open a screen directly, so the router keeps `(tabs)` underneath (`unstable_settings.anchor`).
 - **Ledger form rows**: the whole row types into its input; keep inputs at least 48 high.
 - **Tap check** (`scripts/tap-check.py`, `tap-check.yml`): push a `tap-check*` branch to tap every control on an Android 16 emulator, with keyboard, large font, dark, three-button bar and update-over-old-version passes. Read the log; it is a list to judge, not a pass / fail.
+
+## Popup, notifications and background (Jan 2)
+- **Open popup is never rebuilt from outside.** What changed elsewhere is read in (`PopupCard.refresh`): boxes he left alone follow the payment, what he entered stays, except a field that was edited later in the app. Save checks, in one database transaction, that the payment is still as the popup read it; otherwise it says so and saves nothing.
+- **Popup closes only after the save is stored.** A failed save stays open with the reason.
+- **Auto-hide** counts 60 s he could see it (not while the screen is off or locked).
+- **A card that just appeared ignores Save / Later for 0.6 s**, so a double tap can't answer the next payment.
+- **"Same payment?"** sits at the top of the open card. "Decide later" hides it there until the app restarts; it stays in Needs review. "Different payments" answered in the popup puts the second payment in the popup queue.
+- **"Answer"** on a notification goes through an invisible activity (`AnswerActivity`): Android only lets a notification open the app that way. Without "Display over other apps" it opens the payment in the app.
+- **Notifications carry what they are about** (kind + the payment's creation time), so `Notifier.tidy` can correct or remove them after any change, also after a restore that reuses numbers.
+- **Reminder** is marked as sent only when it could be shown; with notifications blocked it is tried again every hour.
+- Anything that changes payments must end with `Pipeline.afterChange` (from JS: `refresh`).
