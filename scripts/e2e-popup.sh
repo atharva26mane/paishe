@@ -134,7 +134,7 @@ fi
 
 # ---- Every screen opens without crashing (release build) ----
 adb logcat -c
-for r in "" transactions reports settings pending tx/1 tx/new setup owed categories watched-apps unrecognized own-names ai-copy ai-paste backup test-tools; do
+for r in "" transactions reports settings review alert-log pending tx/1 tx/new setup owed categories watched-apps unrecognized own-names ai-copy ai-paste backup test-tools; do
   name="screen-$(echo "${r:-home}" | tr '/' '-')"
   adb shell am start -W -a android.intent.action.VIEW -d "paishe://$r" $PKG >/dev/null 2>&1
   sleep 4

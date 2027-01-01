@@ -69,7 +69,7 @@ pair() { grep -iFx -A1 "\"$2\"" "$OUT/$1.txt" | grep -qFx "\"$3\""; }
 adb shell am force-stop $PKG
 adb root >/dev/null 2>&1; adb wait-for-device; sleep 3
 
-# The app's own file, shared with a file:// link (the app may read its own files; no storage permission needed).
+# A file:// link into the app's own folder must be refused: another app could use it to make Paishe read its own files.
 APPDIR=/data/data/$PKG/files
 adb push "$DIR/e2e-fixtures/fake-phonepe-locked.pdf" /data/local/tmp/fake-statement.pdf >/dev/null
 adb shell "mkdir -p $APPDIR && cp /data/local/tmp/fake-statement.pdf $APPDIR/e2e-statement.pdf && chown \$(stat -c %u:%g /data/data/$PKG) $APPDIR/e2e-statement.pdf"
@@ -77,6 +77,24 @@ adb logcat -c
 adb shell am start -a android.intent.action.SEND -t application/pdf \
   --eu android.intent.extra.STREAM "file://$APPDIR/e2e-statement.pdf" -n $PKG/.MainActivity
 sleep 14
+dump st-00-own-file
+shot st-00-own-file-refused
+has st-00-own-file "open the shared file" || fail "a file:// link to the app's own folder was not refused"
+adb shell rm -f $APPDIR/e2e-statement.pdf
+adb shell am force-stop $PKG; sleep 2
+
+# The real way in: a file in Downloads, shared as a content:// link with permission to read it, like the Files app does.
+adb push "$DIR/e2e-fixtures/fake-phonepe-locked.pdf" /sdcard/Download/fake-statement.pdf >/dev/null
+adb shell content call --uri content://media --method scan_file --arg /sdcard/Download/fake-statement.pdf || true
+sleep 2
+MEDIA_ID=$(adb shell "content query --uri content://media/external/file --projection _id --where \"_display_name='fake-statement.pdf'\"" | grep -oE "_id=[0-9]+" | head -1 | cut -d= -f2)
+[ -n "$MEDIA_ID" ] || fail "the test file is not in the phone's media list"
+share() { # as the shell user: Android lets nobody, root included, hand on a file they can't share
+  adb shell su 2000 am start -a android.intent.action.SEND -t application/pdf -d "content://media/external/file/$MEDIA_ID" \
+    --eu android.intent.extra.STREAM "content://media/external/file/$MEDIA_ID" --grant-read-uri-permission -n $PKG/.MainActivity
+  sleep "$1"
+}
+share 14
 dump st-01-shared
 shot st-01-asks-password
 has st-01-shared "This file has a password" || fail "the shared locked PDF did not ask for its password"
@@ -117,13 +135,7 @@ N1=$(notif_count)
 [ "$N1" -le "$N0" ] || fail "importing made a notification ($N0 -> $N1)"
 echo "OK: no notifications from the import"
 
-share() {
-  adb shell "cp /data/local/tmp/fake-statement.pdf $APPDIR/e2e-statement.pdf && chown \$(stat -c %u:%g /data/data/$PKG) $APPDIR/e2e-statement.pdf"
-  adb shell am start -a android.intent.action.SEND -t application/pdf \
-    --eu android.intent.extra.STREAM "file://$APPDIR/e2e-statement.pdf" -n $PKG/.MainActivity
-  sleep 6
-}
-share
+share 6
 tap_id statement-password || fail "no password box on the second share"
 adb shell input text test1234
 adb shell input keyevent 66
@@ -153,5 +165,5 @@ sleep 2
 dump st-06-undone
 shot st-06-undone
 grep -q "Removed 3 payments" "$OUT/st-06-undone.txt" || fail "undo did not remove the 3 payments"
-adb shell rm -f $APPDIR/e2e-statement.pdf
+adb shell rm -f /sdcard/Download/fake-statement.pdf
 echo "E2E STATEMENT PASS"

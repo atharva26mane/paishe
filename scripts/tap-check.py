@@ -22,7 +22,7 @@ PKG = 'com.paishe.app'
 W, H = 720, 1560  # 360 x 780 dp at density 320: the same dp size as his S23
 ROUTES = ['', 'transactions', 'reports', 'settings', 'pending', 'tx/1', 'tx/new', 'insights', 'owed',
           'categories', 'own-names', 'watched-apps', 'unrecognized', 'ai-copy', 'ai-paste', 'backup',
-          'setup', 'history-scan', 'statement-import', 'name-categories']
+          'setup', 'history-scan', 'statement-import', 'name-categories', 'review', 'alert-log']
 os.makedirs(OUT, exist_ok=True)
 
 
