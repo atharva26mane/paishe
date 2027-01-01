@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.SystemClock
 import android.text.Editable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -102,12 +103,23 @@ class PopupCard(
   private val screenHeight get() = ctx.resources.displayMetrics.heightPixels // changes when the phone is turned
   private val scroll = MaxHeightScrollView(ctx, (screenHeight * SCROLL_SHARE).toInt())
   private lateinit var saveButton: TextView
-  private var saving = false
+  var saving = false
+    private set
   private var typing = false
   private var who: TextView? = null
   private var shareLabel: TextView? = null
   private val splitFields = mutableListOf<Pair<SplitRow, EditText>>()
   private var position = 1 to 1
+  /** The boxes show something older than what stands here (they are not rebuilt while he types). */
+  private var outdated = false
+
+  // ----- "Same payment?" (above [init], which fills it in) -----
+  private var asked: Asked? = null
+  private var picked: Long? = null
+  private var deciding = false
+  private var questionError: String? = null
+  private var askedAt = 0L
+
   val view: View
 
   init {
@@ -197,6 +209,7 @@ class PopupCard(
       (screenHeight * SCROLL_SHARE).toInt()
     }
     buildQuestion()
+    if (!on && outdated) rebuild()
   }
 
   /** The phone was turned. */
@@ -229,7 +242,7 @@ class PopupCard(
 
   /** He entered something that is not saved yet. */
   fun hasInput(): Boolean =
-    type != tx.type || currentAmount() != tx.amountPaise || categoryId != startCategory(tx) || needWant != tx.needWant ||
+    saving || type != tx.type || currentAmount() != tx.amountPaise || categoryId != startCategory(tx) || needWant != tx.needWant ||
       note.trim() != (tx.note ?: "") || splitsTouched() || settleFriend != null
 
   /**
@@ -257,7 +270,12 @@ class PopupCard(
       if (splitsFollow) loadSplits() else rebalanceSplits()
       setCounter(position.first, position.second)
       // never take away the box he is typing in, unless its own content changed
-      if (typing && !boxes) who?.text = whoLine() else rebuild()
+      if (typing && !boxes) {
+        who?.text = whoLine()
+        outdated = true
+      } else {
+        rebuild()
+      }
     }
     loadQuestion()
   }
@@ -366,6 +384,7 @@ class PopupCard(
   private fun rebuild() {
     // a tap on a choice while typing ends the typing: the box it was in is about to be replaced
     if (controller.focusable && body.findFocus() != null) controller.setFocusable(false)
+    outdated = false
     body.removeAllViews()
     splitFields.clear()
     shareLabel = null
@@ -732,11 +751,6 @@ class PopupCard(
 
   private data class Asked(val newId: Long, val new: Side, val old: List<Side>)
 
-  private var asked: Asked? = null
-  private var picked: Long? = null
-  private var deciding = false
-  private var questionError: String? = null
-
   private fun side(id: Long, isNew: Boolean): Side? {
     val t = repo.getTx(id) ?: return null
     val from = repo.alertSenders(id).ifEmpty { listOf(t.source to t.sender) }.map { (source, sender) ->
@@ -774,6 +788,7 @@ class PopupCard(
     questionError = null
     buildQuestion()
     if (next != null && another) {
+      askedAt = SystemClock.uptimeMillis()
       android.util.Log.i("PaishePopup", "asking in popup #$txId: same payment as #${next.newId}?")
       if (!typing) scroll.scrollTo(0, 0)
     }
@@ -833,7 +848,7 @@ class PopupCard(
     box.addView(buttons)
     box.addView(
       ctx.link("Decide later", pal) {
-        if (!deciding) {
+        if (!deciding && questionSettled()) {
           repo.getTx(q.newId)?.let(controller::postpone) // stays in Needs review, counted once
           loadQuestion()
         }
@@ -853,9 +868,12 @@ class PopupCard(
     addView(ctx.label(s.time, pal, 12f, color = pal.sub))
   }
 
+  /** The question pushes the rest of the card down: a tap just then was meant for what stood there before. */
+  private fun questionSettled() = SystemClock.uptimeMillis() - askedAt >= PopupController.SETTLE_MS
+
   private fun answer(same: Boolean) {
     val q = asked ?: return
-    if (deciding || saving || !controller.settled()) return
+    if (deciding || saving || !controller.settled() || !questionSettled()) return
     val one = if (q.old.size == 1) q.old[0].id else picked
     if (same && one == null) {
       questionError = "Tap the payment it is first"

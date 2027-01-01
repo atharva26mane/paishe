@@ -105,12 +105,6 @@ object Notifier {
 
   private fun kindOf(n: Notification): String = n.extras?.getString(X_KIND) ?: KIND_PAYMENT
 
-  /** A filled-in detail: same notification, no second ring. Only if it is still there, and never over an open question. */
-  fun updatePayment(ctx: Context, tx: TxRow) {
-    val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-    if (nm.activeNotifications.any { it.id == notifId(tx.id) && kindOf(it.notification) == KIND_PAYMENT }) postPayment(ctx, tx)
-  }
-
   /** "Same payment?" for an alert that might be one already saved. */
   fun postSamePayment(ctx: Context, tx: TxRow, candidates: List<TxRow>) = ask(ctx, tx, candidates, pickDetails = false)
 

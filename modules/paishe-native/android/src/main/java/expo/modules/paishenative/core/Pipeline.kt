@@ -69,9 +69,22 @@ object Pipeline {
   /** Alerts stored but not yet decided (the app was killed half way, or something failed). */
   fun retryUnfinished(context: Context) {
     val ctx = context.applicationContext
-    val ledger = Repo(ctx).ledger
-    val done = synchronized(oneAlert) { ledger.unfinished().map { ledger.process(it) } }
-    for (out in done) show(ctx, out, quiet = true)
+    try {
+      val ledger = Repo(ctx).ledger
+      // listed and read under the lock: one that is being read right now must not be read twice
+      val done = synchronized(oneAlert) { ledger.unfinished().mapNotNull { id -> orLog("read alert $id") { ledger.process(id) } } }
+      for (out in done) orLog("show alert ${out.evidenceId}") { show(ctx, out, quiet = true) }
+    } catch (t: Throwable) {
+      Log.e(TAG, "could not look for unfinished alerts", t)
+    }
+  }
+
+  /** One alert that fails must not stop the others, nor the thread. */
+  private fun <T> orLog(what: String, block: () -> T): T? = try {
+    block()
+  } catch (t: Throwable) {
+    Log.e(TAG, "could not $what", t)
+    null
   }
 
   private fun show(ctx: Context, out: Outcome, quiet: Boolean) {
@@ -93,9 +106,11 @@ object Pipeline {
         onMain { PopupController.askSame(ctx, tx.id, out.candidates) }
         Reminders.reschedule(ctx)
       }
-      Kind.JOINED, Kind.REPEAT -> if (tx != null && tx.live) {
-        onMain { PopupController.joined(ctx, tx.id) }
-        if (tx.status == "PENDING" && !tx.held && out.kind == Kind.JOINED) Notifier.updatePayment(ctx, tx)
+      // it can fill in details, join two saved payments, or settle an open question about another one
+      Kind.JOINED, Kind.REPEAT -> {
+        onMain { PopupController.sync(ctx) }
+        Notifier.tidy(ctx)
+        Reminders.reschedule(ctx)
       }
       else -> {}
     }

@@ -28,13 +28,14 @@ class SmsReceiver : BroadcastReceiver() {
     // Multi-part SMS: join the parts of the same sender into one message, in order.
     val bySender = LinkedHashMap<String, StringBuilder>()
     val received = System.currentTimeMillis()
-    // the network's time stamp: the same each time this SMS is handed over, and in the inbox
+    // the network's time stamp: the same each time this SMS is handed over, and in the inbox, where a
+    // long SMS has the one of its first part (the parts can be seconds apart)
     var sent: Long? = null
     for (p in parts) {
       if (p == null) continue
       val from = p.displayOriginatingAddress ?: p.originatingAddress ?: "unknown"
       bySender.getOrPut(from) { StringBuilder() }.append(p.displayMessageBody ?: p.messageBody ?: "")
-      if (p.timestampMillis > 0) sent = p.timestampMillis
+      if (sent == null && p.timestampMillis > 0) sent = p.timestampMillis
     }
     val pending = goAsync()
     val app = context.applicationContext
@@ -47,6 +48,7 @@ class SmsReceiver : BroadcastReceiver() {
             Log.e("PaisheSms", "one message failed", t) // the others still count
           }
         }
+        Pipeline.retryUnfinished(app) // an alert the app was killed in the middle of
         ScanRunner.resume(app) // an unfinished old-messages scan continues
       } catch (t: Throwable) {
         Log.e("PaisheSms", "process failed", t)

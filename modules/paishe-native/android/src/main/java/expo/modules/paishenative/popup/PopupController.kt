@@ -32,7 +32,7 @@ object PopupController {
 
   private const val TICK_MS = 5_000L
   /** A card that just appeared ignores its buttons this long: the tap was meant for the one before. */
-  private const val SETTLE_MS = 600L
+  const val SETTLE_MS = 600L
 
   /** [createdAt] tells a payment from another one that got the same number in a restore. */
   private class Item(val id: Long, val createdAt: Long, val wasPending: Boolean, val wasHeld: Boolean)
@@ -84,7 +84,9 @@ object PopupController {
       Log.w(TAG, "no 'display over other apps' permission, popup skipped for #$txId")
       return
     }
-    if (queue.none { it.id == txId }) queue.add(itemFor(Repo(app).getTx(txId)?.takeIf { it.live } ?: return))
+    val tx = Repo(app).getTx(txId)?.takeIf { it.live } ?: return
+    queue.removeAll { it.id == txId && it.createdAt != tx.createdAt } // that was another payment, before a restore
+    if (queue.none { it.id == txId }) queue.add(itemFor(tx))
     val at = queue.indexOfFirst { it.id == txId }
     val current = card
     if (root == null) {
@@ -103,11 +105,6 @@ object PopupController {
   }
 
   private fun itemFor(tx: TxRow) = Item(tx.id, tx.createdAt, tx.status == "PENDING", tx.held)
-
-  /** Another alert was joined to this payment: show what it filled in, keep what he typed. */
-  fun joined(ctx: Context, txId: Long) {
-    if (card?.txId == txId) card?.refresh()
-  }
 
   /** A later alert might be this payment: the question goes inside the open card. */
   fun askSame(ctx: Context, newId: Long, candidates: List<Long>) {
@@ -146,11 +143,14 @@ object PopupController {
     var joinedInto: Long? = null
     val keep = ArrayList<Item>()
     for (item in queue) {
+      if (keep.any { it.id == item.id }) continue
       val tx = repo.getTx(item.id)
       if (tx == null || tx.createdAt != item.createdAt || tx.deleted) continue
       if (tx.mergedInto != null) {
         val into = repo.getTx(repo.ledger.current(item.id)) ?: continue
-        if (!into.live || into.status != "PENDING" || keep.any { it.id == into.id } || queue.any { it.id == into.id }) continue
+        if (!into.live || into.status != "PENDING" || keep.any { it.id == into.id }) continue
+        // also when it waits further back: it comes forward, with what he entered here
+        if (item.id != current && queue.any { it.id == into.id }) continue
         keep.add(itemFor(into))
         if (item.id == current) joinedInto = into.id
         continue
@@ -184,9 +184,18 @@ object PopupController {
     root = r
     params = p
     focusable = false
-    if (!render()) {
+    val ready = try {
+      render()
+    } catch (t: Throwable) {
+      // [root] must not stay set, or every later popup would go into a window that isn't there
+      Log.e(TAG, "could not show the popup", t)
+      false
+    }
+    if (!ready) {
+      handler.removeCallbacks(autoHide)
       root = null
       params = null
+      card = null
       return
     }
     try {
@@ -211,6 +220,7 @@ object PopupController {
     val repo = Repo(app)
     setFocusable(false) // a new card starts at the bottom, with no keyboard
     tidyQueue(repo, null)
+    if (queue.isEmpty() && card == null) return false // nothing on screen yet, so nothing to close
     while (queue.isNotEmpty()) {
       val id = queue.first().id
       val c = try {
@@ -307,9 +317,9 @@ object PopupController {
     if (card?.txId == txId) next() else card?.setCounter(1, queue.size)
   }
 
-  /** "Later" or close X: payment stays Pending. */
+  /** "Later" or close X: payment stays Pending. Not while it is being saved: a failed save has to be seen. */
   fun later() {
-    if (settled()) dropCurrent()
+    if (settled() && card?.saving != true) dropCurrent()
   }
 
   private fun dropCurrent() {

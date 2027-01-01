@@ -99,7 +99,7 @@ Small choices made while building, so nothing is a surprise later.
 - **Popup closes only after the save is stored.** A failed save stays open with the reason.
 - **Auto-hide** counts 60 s he could see it (not while the screen is off or locked).
 - **A card that just appeared ignores Save / Later for 0.6 s**, so a double tap can't answer the next payment.
-- **"Same payment?"** sits at the top of the open card. "Decide later" hides it there until the app restarts; it stays in Needs review. "Different payments" answered in the popup puts the second payment in the popup queue.
+- **"Same payment?"** sits at the top of the open card. It ignores taps for its first 0.6 s, because it pushes the other buttons down. "Decide later" hides it there until the app restarts; it stays in Needs review. "Different payments" answered in the popup puts the second payment in the popup queue.
 - **"Answer"** on a notification goes through an invisible activity (`AnswerActivity`): Android only lets a notification open the app that way. Without "Display over other apps" it opens the payment in the app.
 - **Notifications carry what they are about** (kind + the payment's creation time), so `Notifier.tidy` can correct or remove them after any change, also after a restore that reuses numbers.
 - **Reminder** is marked as sent only when it could be shown; with notifications blocked it is tried again every hour.
