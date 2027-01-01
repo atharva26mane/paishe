@@ -52,7 +52,8 @@ export type StatementImportResult = {
   added: number;
   filled: number;
   already: number;
-  possibleAdded: number;
+  /** Of the added ones: might already be saved. Not counted until he answers in Needs review. */
+  toReview: number;
   backupPath: string | null;
 };
 
@@ -67,8 +68,8 @@ declare class PaisheStatementModule extends NativeModule<Events> {
   copyIn(uri: string): Promise<string>;
   /** Opens a statement. The password is used once, in memory, and never saved. */
   open(path: string, password: string | null): Promise<StatementOpenResult>;
-  /** Saves what the preview showed. [addPossible] = line numbers of possible duplicates to add anyway. */
-  importNow(addPossible: number[]): Promise<StatementImportResult>;
+  /** Saves what the preview showed. Possible duplicates go to Needs review. */
+  importNow(): Promise<StatementImportResult>;
   /** Removes what that import added (keeps payments edited by hand) and puts back details it filled in. */
   undo(importId: number): Promise<{ removed: number; kept: number; restored: number }>;
   /** Deletes the copied file(s) and forgets what was read. */

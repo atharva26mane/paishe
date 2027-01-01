@@ -36,14 +36,14 @@ class SmsInbox(private val context: Context) : SmsSource {
     val out = ArrayList<SmsMsg>(limit)
     context.contentResolver.query(
       uri,
-      arrayOf(Telephony.Sms._ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE),
+      arrayOf(Telephony.Sms._ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.DATE_SENT),
       "${Telephony.Sms.DATE} > ? OR (${Telephony.Sms.DATE} = ? AND ${Telephony.Sms._ID} > ?)",
       arrayOf(date.toString(), date.toString(), id.toString()),
       "${Telephony.Sms.DATE} ASC, ${Telephony.Sms._ID} ASC",
     )?.use { c ->
       while (out.size < limit && c.moveToNext()) {
         val body = c.getString(2) ?: continue
-        out.add(SmsMsg(c.getLong(0), c.getString(1), body, c.getLong(3)))
+        out.add(SmsMsg(c.getLong(0), c.getString(1), body, c.getLong(3), c.getLong(4)))
       }
     }
     return out
@@ -171,7 +171,7 @@ object LocalBackup {
   fun make(context: Context, importId: Long): String? {
     val app = context.applicationContext
     val dir = File(app.filesDir, "backups").apply { mkdirs() }
-    val stamp = SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date())
+    val stamp = SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US).format(Date())
     val file = File(dir, "before-import-$importId-$stamp.db")
     if (file.exists()) file.delete()
     val db = PaisheDb.get(app)

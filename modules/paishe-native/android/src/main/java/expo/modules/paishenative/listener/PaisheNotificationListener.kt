@@ -1,11 +1,13 @@
 package expo.modules.paishenative.listener
 
 import android.app.Notification
+import android.content.ComponentName
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import expo.modules.paishenative.core.Pipeline
 import expo.modules.paishenative.core.Repo
+import expo.modules.paishenative.ledger.Alert
 import expo.modules.paishenative.logic.NotifFilter
 import expo.modules.paishenative.logic.Sources
 
@@ -23,8 +25,36 @@ class PaisheNotificationListener : NotificationListenerService() {
     return watched
   }
 
+  /**
+   * Android connects the listener after a restart, an update or a kill. Payments that arrived
+   * meanwhile are still in the notification shade: read them. The ledger knows the ones it has.
+   */
+  override fun onListenerConnected() {
+    connected = true
+    try {
+      val shade = activeNotifications ?: return
+      Pipeline.executor.execute { Pipeline.retryUnfinished(applicationContext) }
+      for (sbn in shade.sortedBy { it.postTime }) read(sbn, fromShade = true)
+    } catch (t: Throwable) {
+      Log.e(TAG, "catch-up failed", t)
+    }
+  }
+
+  override fun onListenerDisconnected() {
+    connected = false
+    try {
+      requestRebind(ComponentName(this, PaisheNotificationListener::class.java))
+    } catch (t: Throwable) {
+      Log.e(TAG, "rebind failed", t)
+    }
+  }
+
   override fun onNotificationPosted(sbn: StatusBarNotification?) {
     sbn ?: return
+    read(sbn, fromShade = false)
+  }
+
+  private fun read(sbn: StatusBarNotification, fromShade: Boolean) {
     try {
       val pkg = sbn.packageName ?: return
       if (pkg == packageName) return
@@ -41,7 +71,15 @@ class PaisheNotificationListener : NotificationListenerService() {
         extras.getString(Notification.EXTRA_TEMPLATE)?.contains("MessagingStyle") == true
       val app = applicationContext
       val time = if (sbn.postTime > 0) sbn.postTime else System.currentTimeMillis()
-      val combined = listOfNotNull(title?.trim(), body?.trim()).filter { it.isNotEmpty() }.joinToString(". ")
+      val alert = Alert(
+        source = Sources.NOTIFICATION,
+        sender = pkg,
+        text = NotifFilter.combine(title, body),
+        receivedAt = time,
+        sentAt = if (n.`when` > 0) n.`when` else time,
+        postKey = sbn.key,
+        legacyText = listOfNotNull(title?.trim(), body?.trim()).filter { it.isNotEmpty() }.joinToString(". "),
+      )
 
       Pipeline.executor.execute {
         try {
@@ -51,13 +89,21 @@ class PaisheNotificationListener : NotificationListenerService() {
           if (pkg == "com.whatsapp" || pkg == "com.whatsapp.w4b") {
             if (!NotifFilter.isWhatsAppPayment(title, body, isMessaging)) return@execute
           }
-          Pipeline.process(app, combined, pkg, Sources.NOTIFICATION, time)
+          // an old notification found later gets a notification of ours, not a popup
+          Pipeline.process(app, alert, quiet = fromShade && System.currentTimeMillis() - time > 10 * 60_000L)
         } catch (t: Throwable) {
-          Log.e("PaisheListener", "process failed", t)
+          Log.e(TAG, "process failed", t)
         }
       }
     } catch (t: Throwable) {
-      Log.e("PaisheListener", "onNotificationPosted failed", t)
+      Log.e(TAG, "read failed", t)
     }
+  }
+
+  companion object {
+    private const val TAG = "PaisheListener"
+
+    /** False when Android has dropped the listener even though access is switched on. */
+    @Volatile var connected = false
   }
 }

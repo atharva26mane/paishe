@@ -277,7 +277,7 @@ class FlowLayout(context: Context) : ViewGroup(context) {
   }
 }
 
-/** ScrollView that never grows taller than [maxHeightPx]. */
+/** ScrollView that never grows taller than [maxHeightPx], nor taller than the room it is given. */
 class MaxHeightScrollView(context: Context, maxHeightPx: Int) : ScrollView(context) {
   var maxHeightPx: Int = maxHeightPx
     set(value) {
@@ -287,12 +287,23 @@ class MaxHeightScrollView(context: Context, maxHeightPx: Int) : ScrollView(conte
     }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-    super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxHeightPx, MeasureSpec.AT_MOST))
+    val room = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) maxHeightPx else MeasureSpec.getSize(heightMeasureSpec)
+    super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(minOf(room, maxHeightPx), MeasureSpec.AT_MOST))
   }
 }
 
-/** Root of the overlay window: notices touches (stops auto-hide) and the back key (closes keyboard). */
-class OverlayRoot(context: Context, private val onTouch: () -> Unit, private val onBack: () -> Boolean) : FrameLayout(context) {
+/** Root of the overlay window: notices touches (stops auto-hide), the back key (closes keyboard) and turning the phone. */
+class OverlayRoot(
+  context: Context,
+  private val onTouch: () -> Unit,
+  private val onBack: () -> Boolean,
+  private val onScreenChanged: () -> Unit,
+) : FrameLayout(context) {
+  override fun onConfigurationChanged(newConfig: Configuration?) {
+    super.onConfigurationChanged(newConfig)
+    post { onScreenChanged() } // after the new size is known
+  }
+
   override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
     if (ev.actionMasked == MotionEvent.ACTION_DOWN) onTouch()
     return super.dispatchTouchEvent(ev)

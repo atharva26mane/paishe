@@ -108,7 +108,7 @@ class FakeInbox(val msgs: MutableList<SmsMsg>) : SmsSource {
     const val DAY = 24 * 3600_000L
     const val START = 1_735_689_600_000L // 1 Jan 2025
 
-    private val SHOPS = listOf("SWIGGY", "Swiggy Ltd", "ZOMATO", "HungerBox", "RAPIDO", "DMART", "BIG BAZAAR", "Big Bazaar Retail")
+    private val SHOPS = listOf("SWIGGY", "Swiggy Ltd", "ZOMATO", "SnackBox", "RAPIDO", "DMART", "BIG BAZAAR", "Big Bazaar Retail")
     private val PEOPLE = listOf("RAHUL SHARMA", "PRIYA NAIR", "AMIT KUMAR")
 
     /**
@@ -133,23 +133,23 @@ class FakeInbox(val msgs: MutableList<SmsMsg>) : SmsSource {
         val person = PEOPLE[r.nextInt(PEOPLE.size)]
         ref++
         when (r.nextInt(20)) {
-          0, 1, 2, 3 -> add("VM-SBIUPI", "Dear UPI user A/C X6337 debited by $amt on date 21Dec26 trf to $shop Refno $ref If not u? call-1800111109 for other services-18001234-SBI.")
-          4, 5 -> add("AD-ICICIB", "ICICI Bank Acct XX497 debited for Rs $amt on 21-Dec-26; $shop credited. UPI:$ref. Call 18002662 for dispute. SMS BLOCK 497 to 9215676766.")
-          6 -> add("VM-SBIUPI", "Dear UPI user A/C X6337 credited by $amt on date 20Dec26 trf from $person Refno $ref If not u? call-1800111109 for other services-18001234-SBI.")
+          0, 1, 2, 3 -> add("VM-SBIUPI", "Dear UPI user A/C X1111 debited by $amt on date 21Dec26 trf to $shop Refno $ref If not u? call-1800111109 for other services-18001234-SBI.")
+          4, 5 -> add("AD-ICICIB", "ICICI Bank Acct XX222 debited for Rs $amt on 21-Dec-26; $shop credited. UPI:$ref. Call 18002662 for dispute. SMS BLOCK 222 to 9215676766.")
+          6 -> add("VM-SBIUPI", "Dear UPI user A/C X1111 credited by $amt on date 20Dec26 trf from $person Refno $ref If not u? call-1800111109 for other services-18001234-SBI.")
           7 -> add("JD-AXISBK", "INR $amt debited A/c no. XX8899 20-12-26 14:22:11 UPI/P2M/$ref/RAPIDO Not you? SMS BLOCKUPI Cust ID to 919951860002 Axis Bank")
-          8 -> add("VM-SBIUPI", "Dear UPI user A/C X6337 debited by $amt on date 19Dec26 trf to $person Refno $ref If not u? call-1800111109 for other services-18001234-SBI.")
+          8 -> add("VM-SBIUPI", "Dear UPI user A/C X1111 debited by $amt on date 19Dec26 trf to $person Refno $ref If not u? call-1800111109 for other services-18001234-SBI.")
           9 -> add("AD-SBIOTP", "${100000 + r.nextInt(899999)} is your OTP for SBI UPI registration. Do not share it with anyone -SBI")
           10 -> add("VM-ICICIT", "Your ICICI Bank Credit Card XX1234 limit has been increased to INR 1,00,000. Enjoy more shopping!")
-          11 -> add("AD-ICICIB", "ICICI Bank Acct XX497 will be debited for Rs $amt on 25-Dec-26 towards JIOHOTSTAR. Call 18002662 for dispute.")
-          12 -> add("AD-ICICIB", "Dear Customer, transaction of Rs $amt from Acct XX497 to $person on 20-Dec-26 has failed. UPI:$ref. -ICICI Bank")
+          11 -> add("AD-ICICIB", "ICICI Bank Acct XX222 will be debited for Rs $amt on 25-Dec-26 towards JIOHOTSTAR. Call 18002662 for dispute.")
+          12 -> add("AD-ICICIB", "Dear Customer, transaction of Rs $amt from Acct XX222 to $person on 20-Dec-26 has failed. UPI:$ref. -ICICI Bank")
           13 -> add("AD-ICICIB", "$person has requested money of Rs $amt from you via UPI. Pay in iMobile.")
           14 -> add("+919876543210", "Bro I paid Rs $amt for dinner, send me your half. debited from my account")
           15 -> add("9123456789", "Happy birthday! Party at 8, I received the cake for Rs 500.")
           16 -> add("VK-AIRTEL", "Recharge now and get 2GB extra data. Visit airtel.in")
           17 -> {
             // reversal: payment, then the money comes back with the same ref
-            add("AD-ICICIB", "ICICI Bank Acct XX497 debited for Rs $amt on 21-Dec-26; $shop credited. UPI:$ref. Call 18002662 for dispute. SMS BLOCK 497 to 9215676766.")
-            add("AD-ICICIB", "Dear Customer, Acct XX497 is credited with Rs $amt on 21-Dec-26 as reversal of transaction with UPI:$ref.-ICICI Bank.")
+            add("AD-ICICIB", "ICICI Bank Acct XX222 debited for Rs $amt on 21-Dec-26; $shop credited. UPI:$ref. Call 18002662 for dispute. SMS BLOCK 222 to 9215676766.")
+            add("AD-ICICIB", "Dear Customer, Acct XX222 is credited with Rs $amt on 21-Dec-26 as reversal of transaction with UPI:$ref.-ICICI Bank.")
           }
           18 -> if (r.nextBoolean()) {
             add("VM-HDFCBK", "Refund of Rs.$amt from MYNTRA has been credited to your HDFC Bank Card XX5678 on 19-12-26.")

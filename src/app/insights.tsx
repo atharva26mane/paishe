@@ -4,11 +4,13 @@ import { Pressable, View } from 'react-native';
 
 import { Ledger, UnderlineTabs } from '../components/ledger';
 import { Card, Chip, Chips, Field, Row, Screen, T } from '../components/ui';
-import { endOfDay, parseYmd, ymd } from '../lib/dates';
+import { UnderReview } from '../components/UnderReview';
+import { endOfDay, monthRange, parseYmd, ymd } from '../lib/dates';
 import { buildInsights, GroupRow, Sort, View as InsightView } from '../lib/insights';
 import { loadInsightTxs } from '../lib/insightsData';
 import { formatMoney } from '../lib/money';
 import { useTheme } from '../lib/theme';
+import { sumTotals } from '../lib/totals';
 import { useData } from '../lib/useData';
 
 type Period = 'month' | 'last' | '3m' | 'year' | 'all' | 'custom';
@@ -35,13 +37,13 @@ function periodRange(p: Period, from: string, to: string): { from: number; to: n
   const m = now.getMonth();
   switch (p) {
     case 'month':
-      return { from: new Date(y, m, 1).getTime(), to: endOfDay(now) };
+      return monthRange(now); // the whole month, exactly like Home
     case 'last':
-      return { from: new Date(y, m - 1, 1).getTime(), to: new Date(y, m, 1).getTime() - 1 };
+      return monthRange(new Date(y, m - 1, 1));
     case '3m':
-      return { from: new Date(y, m - 2, 1).getTime(), to: endOfDay(now) };
+      return { from: new Date(y, m - 2, 1).getTime(), to: monthRange(now).to };
     case 'year':
-      return { from: new Date(y, 0, 1).getTime(), to: endOfDay(now) };
+      return { from: new Date(y, 0, 1).getTime(), to: endOfDay(new Date(y, 11, 31)) };
     case 'all':
       return { from: 0, to: 8_640_000_000_000_000 };
     case 'custom': {
@@ -105,19 +107,26 @@ export default function Insights() {
   const [search, setSearch] = useState('');
   const [morePeriods, setMorePeriods] = useState(false);
 
-  const range = periodRange(period, from, to);
-  const { data: txs } = useData(() => (range ? loadInsightTxs(range.from, range.to) : Promise.resolve([])), [range?.from, range?.to]);
+  // the dates are worked out with the data, so "This month" moves on when the month does
+  const { data } = useData(async () => {
+    const r = periodRange(period, from, to);
+    return { range: r, txs: r ? await loadInsightTxs(r.from, r.to) : [] };
+  }, [period, from, to]);
+  const range = data?.range;
+  const txs = data?.txs;
   const result = useMemo(
     () => buildInsights(txs ?? [], view, { search, sort: sort ?? undefined }),
     [txs, view, search, sort],
   );
   const showKept = view === 'month' || view === 'bank';
 
-  function open(row: GroupRow | null) {
+  const review = sumTotals(result.review);
+
+  function open(key: string, title: string) {
     if (!range) return;
     router.push({
       pathname: '/insights-list',
-      params: { view, key: row ? row.key : 'left-out', title: row ? row.label : 'Left out of totals', from: String(range.from), to: String(range.to), q: search },
+      params: { view, key, title, from: String(range.from), to: String(range.to), q: search },
     });
   }
 
@@ -141,7 +150,7 @@ export default function Insights() {
           </View>
         </Row>
       ) : null}
-      {!range ? <T color={c.danger}>Dates must be YYYY-MM-DD, and From before To</T> : null}
+      {data && !range ? <T color={c.danger}>Dates must be YYYY-MM-DD, and From before To</T> : null}
 
       <UnderlineTabs tabs={VIEWS} value={view} onChange={(k) => { setView(k); setSort(null); }} />
 
@@ -163,7 +172,7 @@ export default function Insights() {
         {txs === undefined ? <T sub style={{ padding: 12 }}>Loading…</T> : null}
         {txs && result.rows.length === 0 ? <T sub style={{ padding: 12 }}>No payments in these dates.</T> : null}
         {result.rows.map((r) => (
-          <TableRow key={r.key} row={r} total={result.total.spent} showKept={showKept} onPress={() => open(r)} />
+          <TableRow key={r.key} row={r} total={result.total.spent} showKept={showKept} onPress={() => open(r.key, r.label)} />
         ))}
         <Row style={{ paddingHorizontal: 12, paddingVertical: 12, borderTopWidth: 2, borderTopColor: c.text }}>
           <T bold style={{ flex: 1 }}>Total · {result.total.count} payments</T>
@@ -176,13 +185,14 @@ export default function Insights() {
           <T size={14}>Earned <T mono semi size={14} color={c.credit}>{formatMoney(result.total.earned)}</T></T>
           <T size={14}>Kept <T mono semi size={14}>{formatMoney(result.total.kept)}</T></T>
         </Row>
+        <UnderReview totals={review} onPress={() => open('review', 'Under review')} />
         {result.total.refunds ? <T size={13} color={c.refund} style={{ marginTop: 4 }}>Refunds {formatMoney(result.total.refunds)}</T> : null}
       </Card>
 
       <Field placeholder="Search by name" value={search} onChangeText={setSearch} />
 
       {result.leftOut.length ? (
-        <Pressable onPress={() => open(null)}>
+        <Pressable onPress={() => open('left-out', 'Left out of totals')}>
           <Card>
             <T sub>
               Left out of totals: {result.leftOut.length} (self transfers, failed + reversed). Tap to see them.

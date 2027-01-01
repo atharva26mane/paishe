@@ -31,9 +31,9 @@ export default function HistoryScan() {
   const [busy, setBusy] = useState(false);
 
   const { data, reload } = useData(async () => {
-    const imports = await q<ImportRow>('SELECT * FROM imports ORDER BY id DESC LIMIT 20');
+    const imports = await q<ImportRow>('SELECT * FROM imports ORDER BY id DESC');
     const counts = await q<{ unnamed: number; unrec: number }>(
-      `SELECT (SELECT COUNT(*) FROM transactions WHERE category_id IS NULL AND name_key IS NOT NULL) AS unnamed,
+      `SELECT (SELECT COUNT(*) FROM payments WHERE category_id IS NULL AND name_key IS NOT NULL AND held=0) AS unnamed,
               (SELECT COUNT(*) FROM unrecognized WHERE status='OPEN') AS unrec`,
     );
     return { imports, counts: counts[0] };
@@ -124,9 +124,11 @@ export default function HistoryScan() {
               <RuleRow label="Refunds" value={formatMoney(preview.refunds)} color={c.refund} />
               <RuleRow label="Already in Paishe" value={n(preview.already)} />
               <RuleRow label="Not understood" value={n(preview.notUnderstood)} />
+              {preview.toReview ? <RuleRow label="Of the new ones, maybe already saved" value={n(preview.toReview)} /> : null}
               <RuleRow label="New payments to add" value={n(preview.newCount)} strong last />
               <T sub size={12} style={{ marginTop: 4 }}>
                 Totals are for the new payments, without self transfers and failed + reversed payments ({n(preview.leftOut)}).{' '}
+                {preview.toReview ? 'Ones that may already be saved go to Needs review and count only after you answer. ' : ''}
                 {n(preview.personal)} personal chats were skipped and not read.
               </T>
               <T sub size={12} style={{ marginTop: 4 }}>
@@ -147,6 +149,11 @@ export default function HistoryScan() {
           <T sub size={13}>
             {n(done.already)} were already in Paishe. {n(done.unrecognized)} went to Not understood.
           </T>
+          {!done.backupPath ? (
+            <T size={13} color={c.danger} style={{ marginTop: 4 }}>
+              The backup on the phone could not be made this time (is the storage full?). You can still undo this import below.
+            </T>
+          ) : null}
         </Card>
       ) : null}
 

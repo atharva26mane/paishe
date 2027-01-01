@@ -5,13 +5,14 @@ import { AppState, View } from 'react-native';
 import { Btn, Card, Row, Screen, Section, T } from '../components/ui';
 import { getSetting, setSetting } from '../lib/db';
 import PaisheNative, { SetupStatus } from '../lib/native';
-import { getStatus, requestPostNotifications, requestReadSms, requestSms } from '../lib/setup';
+import { getStatus, listenerDropped, requestPostNotifications, requestReadSms, requestSms } from '../lib/setup';
 import { useTheme } from '../lib/theme';
 
 function Item({
   n,
   ok,
   title,
+  problem,
   why,
   action,
   onPress,
@@ -19,6 +20,8 @@ function Item({
   n: number;
   ok: boolean;
   title: string;
+  /** What is wrong although the switch is on. */
+  problem?: string | null;
   why: string;
   action: string;
   onPress: () => void;
@@ -35,6 +38,11 @@ function Item({
           <T sub size={13}>
             {why}
           </T>
+          {problem ? (
+            <T size={13} color={c.danger} style={{ marginTop: 4 }}>
+              {problem}
+            </T>
+          ) : null}
         </View>
       </Row>
       {!ok ? <Btn title={action} onPress={onPress} small style={{ marginTop: 8, alignSelf: 'flex-start' }} /> : null}
@@ -62,6 +70,14 @@ export default function SetupScreen() {
     const sub = AppState.addEventListener('change', (st) => st === 'active' && refresh());
     return () => sub.remove();
   }, [refresh]);
+
+  // access on, but the reader isn't connected (yet): keep looking, so the tick is never wrong for long
+  const waiting = !!s && s.notificationAccess && !s.listenerConnected;
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setInterval(refresh, 2000);
+    return () => clearInterval(t);
+  }, [waiting, refresh]);
 
   if (!s) return <Screen><T>Loading…</T></Screen>;
   const samsung = s.manufacturer.toLowerCase().includes('samsung');
@@ -100,7 +116,14 @@ export default function SetupScreen() {
       <Item n={1} ok={s.sms} title="SMS permission" why="To read bank SMS when money goes out or comes in." action="Allow SMS" onPress={() => requestSms().then(refresh)} />
       <Item
         n={2}
-        ok={s.notificationAccess}
+        ok={s.notificationAccess && s.listenerConnected}
+        problem={
+          listenerDropped(s)
+            ? 'The switch is on, but Android has disconnected Paishe, so app alerts are not being read. Turn the switch off and on again. If that does not help, restart the phone.'
+            : waiting
+              ? 'The switch is on. Waiting for Android to connect…'
+              : null
+        }
         title="Notification access"
         why="To read GPay / PhonePe / WhatsApp payment alerts. Turn Paishe ON in the list."
         action="Open notification access"

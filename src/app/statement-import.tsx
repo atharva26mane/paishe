@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, View } from 'react-native';
 
 import { Ledger, RuleRow } from '../components/ledger';
-import { Btn, Card, Chip, Chips, Field, ListRow, Screen, Section, T } from '../components/ui';
+import { Btn, Card, Field, ListRow, Screen, Section, T } from '../components/ui';
 import { q } from '../lib/db';
 import { shortDate, time12 } from '../lib/dates';
 import { formatMoney } from '../lib/money';
@@ -36,10 +36,9 @@ export default function StatementImportScreen() {
     params.error === 'TOO_BIG' || params.error === 'CANT_OPEN' ? openProblem(params.error) : null,
   );
   const [opened, setOpened] = useState<StatementOpenResult | null>(null);
-  const [addPossible, setAddPossible] = useState<Set<number>>(new Set());
   const [done, setDone] = useState<StatementImportResult | null>(null);
   const openedOnce = useRef(false);
-  const past = useData(() => q<StatementImportRow>('SELECT * FROM statement_imports ORDER BY id DESC LIMIT 20'));
+  const past = useData(() => q<StatementImportRow>('SELECT * FROM statement_imports ORDER BY id DESC'));
 
   const open = useCallback(async (p: string, pw: string | null) => {
     setBusy(true);
@@ -48,7 +47,6 @@ export default function StatementImportScreen() {
       const r = await PaisheStatement.open(p, pw);
       if (r.status === 'OK') {
         setNeedsPassword(false);
-        setAddPossible(new Set());
         setDone(null);
         setOpened(r);
       } else if (r.status === 'NEEDS_PASSWORD' || r.status === 'WRONG_PASSWORD') {
@@ -106,7 +104,7 @@ export default function StatementImportScreen() {
     setBusy(true);
     setProblem(null);
     try {
-      const r = await PaisheStatement.importNow([...addPossible]);
+      const r = await PaisheStatement.importNow();
       setDone(r);
       setOpened(null);
       setPath(null);
@@ -191,41 +189,22 @@ export default function StatementImportScreen() {
             <Card>
               <T bold>Possible duplicates</T>
               <T sub size={13} style={{ marginBottom: 8 }}>
-                Same amount and time as a payment already in Paishe, but no ref number to be sure. They are skipped unless
-                you tap Add.
+                Same amount within a day as a payment already in Paishe, but no ref number to be sure. They are added to
+                Needs review and not counted until you say if they are the same.
               </T>
-              {opened.possible.map((p) => {
-                const on = addPossible.has(p.line);
-                return (
-                  <ListRow
-                    key={p.line}
-                    title={`${formatMoney(p.amountPaise)} ${p.type === 'DEBIT' ? 'to' : 'from'} ${p.name ?? 'Unknown'}`}
-                    subtitle={`${shortDate(p.time)} ${time12(p.time)}`}
-                    right={
-                      <Chips>
-                        <Chip
-                          label={on ? 'Adding' : 'Add'}
-                          selected={on}
-                          onPress={() =>
-                            setAddPossible((s) => {
-                              const n = new Set(s);
-                              if (on) n.delete(p.line);
-                              else n.add(p.line);
-                              return n;
-                            })
-                          }
-                        />
-                      </Chips>
-                    }
-                  />
-                );
-              })}
+              {opened.possible.map((p) => (
+                <ListRow
+                  key={p.line}
+                  title={`${formatMoney(p.amountPaise)} ${p.type === 'DEBIT' ? 'to' : 'from'} ${p.name ?? 'no name'}`}
+                  subtitle={`${shortDate(p.time)} ${time12(p.time)}`}
+                />
+              ))}
             </Card>
           ) : null}
           <Btn
-            title={`Import ${opened.summary.newCount + addPossible.size} payments`}
+            title={`Import ${opened.summary.newCount + opened.summary.possibleDuplicates} payments`}
             primary
-            disabled={busy || opened.summary.newCount + addPossible.size + opened.summary.detailsToFill === 0}
+            disabled={busy || opened.summary.newCount + opened.summary.possibleDuplicates + opened.summary.detailsToFill === 0}
             onPress={importNow}
             style={{ marginTop: 6 }}
           />
@@ -242,6 +221,19 @@ export default function StatementImportScreen() {
             Added {done.added} payments{done.filled ? `, filled missing details in ${done.filled}` : ''}. {done.already} were
             already in Paishe.
           </T>
+          {done.toReview ? (
+            <>
+              <T style={{ marginTop: 6 }}>
+                {done.toReview} may already be saved. They are not counted until you answer.
+              </T>
+              <Btn title="Open Needs review" primary style={{ marginTop: 10 }} onPress={() => router.push('/review')} />
+            </>
+          ) : null}
+          {!done.backupPath ? (
+            <T size={13} color={c.danger} style={{ marginTop: 6 }}>
+              The backup on your phone could not be made this time (is the storage full?). You can still undo this import below.
+            </T>
+          ) : null}
           <Btn title="Pick a category once per name" style={{ marginTop: 10 }} onPress={() => router.push('/name-categories')} />
         </Card>
       ) : null}
@@ -287,7 +279,7 @@ function Preview({ r }: { r: StatementOpenResult }) {
         <RuleRow label="New, will be added" value={String(s.newCount)} strong />
         <RuleRow label="Already in Paishe" value={String(s.alreadyInPaishe)} />
         {s.detailsToFill ? <RuleRow label="Already in Paishe, missing details filled in" value={String(s.detailsToFill)} /> : null}
-        <RuleRow label="Possible duplicates (you decide)" value={String(s.possibleDuplicates)} />
+        <RuleRow label="Possible duplicates (to Needs review)" value={String(s.possibleDuplicates)} />
         <RuleRow label="Failed, left out" value={String(s.failedLeftOut)} />
         {s.repeatsInFile ? <RuleRow label="Same payment twice in the file" value={String(s.repeatsInFile)} /> : null}
         <RuleRow label="Not understood" value={String(s.notUnderstood)} last />

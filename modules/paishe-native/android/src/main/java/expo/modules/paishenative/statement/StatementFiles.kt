@@ -2,6 +2,8 @@ package expo.modules.paishenative.statement
 
 import android.content.Context
 import android.net.Uri
+import android.os.Process
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -13,6 +15,7 @@ import expo.modules.paishenative.statement.logic.FileKind
 import expo.modules.paishenative.statement.logic.FileSniff
 import expo.modules.paishenative.statement.logic.PdfLines
 import expo.modules.paishenative.statement.logic.PdfPiece
+import expo.modules.paishenative.statement.logic.PrivateFiles
 import expo.modules.paishenative.statement.logic.TextRow
 import expo.modules.paishenative.statement.logic.Xlsx
 import java.io.File
@@ -71,19 +74,31 @@ object StatementFiles {
     uri.lastPathSegment
   }
 
+  /** Copies left behind when Android killed the app half way: everything older than this run of the app. */
+  fun clearOld(ctx: Context) {
+    val started = System.currentTimeMillis() - (SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime())
+    dir(ctx).listFiles()?.filter { it.lastModified() < started - 5_000 }?.forEach { it.delete() }
+  }
+
   /** Deletes every copied statement file. */
   fun clear(ctx: Context) {
     dir(ctx).listFiles()?.forEach { it.delete() }
   }
 
   fun read(ctx: Context, path: String, password: String?): ReadResult {
+    // the path can come in with a link (paishe://statement-import?path=…), so only our own copies are opened
+    if (!PrivateFiles.isIn(dir(ctx), path)) return ReadResult.Unknown
     val file = File(path)
     if (!file.exists()) return ReadResult.Unknown
     if (file.length() > MAX_BYTES) return ReadResult.TooBig
     val head = file.inputStream().use { s -> ByteArray(512).let { b -> val n = s.read(b); if (n <= 0) ByteArray(0) else b.copyOf(n) } }
     return when (FileSniff.kind(head)) {
       FileKind.PDF -> readPdf(ctx, file, password)
-      FileKind.XLSX -> ReadResult.Ok(FileKind.XLSX, Xlsx.read(file.readBytes()))
+      FileKind.XLSX -> try {
+        ReadResult.Ok(FileKind.XLSX, Xlsx.read(file.readBytes()))
+      } catch (e: IllegalArgumentException) {
+        if (e.message == "TOO_BIG") ReadResult.TooBig else ReadResult.Unknown
+      }
       FileKind.CSV -> ReadResult.Ok(FileKind.CSV, Csv.read(file.readText(Charsets.UTF_8)))
       FileKind.LOCKED_OFFICE -> ReadResult.LockedOffice
       FileKind.UNKNOWN -> ReadResult.Unknown

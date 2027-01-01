@@ -1,13 +1,13 @@
 package expo.modules.paishenative.statement
 
+import expo.modules.paishenative.ledger.Ledger
 import expo.modules.paishenative.logic.TxType
 import expo.modules.paishenative.statement.logic.Csv
 import expo.modules.paishenative.statement.logic.FileKind
 import expo.modules.paishenative.statement.logic.FileSniff
-import expo.modules.paishenative.statement.logic.KnownTx
 import expo.modules.paishenative.statement.logic.PdfLines
 import expo.modules.paishenative.statement.logic.PdfPiece
-import expo.modules.paishenative.statement.logic.RowMatch
+import expo.modules.paishenative.statement.logic.PrivateFiles
 import expo.modules.paishenative.statement.logic.RowStatus
 import expo.modules.paishenative.statement.logic.StatementApp
 import expo.modules.paishenative.statement.logic.StatementMatch
@@ -22,118 +22,30 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** All data here is made up. Never put a real statement in the repo. */
+/** All data here is made up. Never put a real statement in the repo. Matching itself: ledger tests. */
 class StatementMatchTest {
   private val t0 = 1_766_000_000_000L
-  private val min = 60_000L
 
-  private fun row(
-    type: TxType = TxType.DEBIT, paise: Long = 12000, time: Long = t0, utr: String? = "400011112222",
-    txn: String? = "T2612220001", name: String? = "Chai Point", status: RowStatus = RowStatus.SUCCESS,
-    line: Int = 1, precision: TimePrecision = TimePrecision.MINUTE,
-  ) = StatementRow(StatementApp.PHONEPE, line, type, paise, time, precision, name, utr, txn, "1234", status)
+  private fun row(line: Int, utr: String? = "400011112222", txn: String? = "T2612220001", status: RowStatus = RowStatus.SUCCESS, type: TxType = TxType.DEBIT) =
+    StatementRow(StatementApp.PHONEPE, line, type, 12000, t0, TimePrecision.MINUTE, "Chai Point", utr, txn, "1234", status)
 
-  private fun known(
-    id: Long = 7, type: TxType = TxType.DEBIT, paise: Long = 12000, time: Long = t0 + min, ref: String? = "400011112222",
-    merchant: String? = "chaipoint@ybl", acct: String? = null, txn: String? = null, edited: Set<String> = emptySet(),
-  ) = KnownTx(id, type, paise, time, ref, txn, merchant, acct, edited)
+  @Test fun repeatedLineInSameFileCountsOnce() = assertEquals(mapOf(9 to 3), StatementMatch.repeats(listOf(row(3), row(9))))
 
-  @Test fun utrMatchIsSameAndFillsMissingDetails() {
-    val m = StatementMatch.matchAll(listOf(row()), listOf(known())).single() as RowMatch.Same
-    assertEquals(7L, m.txId)
-    assertEquals("Chai Point", m.fills["merchant"])
-    assertEquals("1234", m.fills["account_last4"])
-    assertEquals("T2612220001", m.fills["txn_id"])
-    assertFalse(m.fills.containsKey("upi_ref"))
-  }
+  @Test fun aRefundWithTheSameRefIsNotARepeat() =
+    assertEquals(emptyMap<Int, Int>(), StatementMatch.repeats(listOf(row(3), row(4, type = TxType.CREDIT))))
 
-  @Test fun utrMatchNeverOverwritesHandEdits() {
-    val m = StatementMatch.matchAll(listOf(row()), listOf(known(merchant = "tea", edited = setOf("merchant")))).single() as RowMatch.Same
-    assertFalse(m.fills.containsKey("merchant"))
-  }
+  @Test fun linesWithoutAnyNumberAreBothKept() =
+    assertEquals(emptyMap<Int, Int>(), StatementMatch.repeats(listOf(row(3, null, null), row(4, null, null))))
 
-  @Test fun goodExistingNameIsKept() {
-    val m = StatementMatch.matchAll(listOf(row(name = "CHAI POINT BLR")), listOf(known(merchant = "Chai Point"))).single() as RowMatch.Same
-    assertFalse(m.fills.containsKey("merchant"))
-  }
-
-  @Test fun utrMatchesEvenWhenTimesAreFarApart() {
-    val m = StatementMatch.matchAll(listOf(row()), listOf(known(time = t0 + 600 * min)))
-    assertTrue(m.single() is RowMatch.Same)
-  }
-
-  @Test fun receivedMatchesRefundWithSameRef() {
-    val m = StatementMatch.matchAll(listOf(row(type = TxType.CREDIT)), listOf(known(type = TxType.REFUND)))
-    assertTrue(m.single() is RowMatch.Same)
-  }
-
-  @Test fun refundWithOriginalRefDoesNotMatchTheDebit() {
-    val m = StatementMatch.matchAll(listOf(row(type = TxType.CREDIT)), listOf(known(type = TxType.DEBIT)))
-    assertTrue(m.single() is RowMatch.New)
-  }
-
-  @Test fun noRefSameAmountAndTimeIsPossible() {
-    val m = StatementMatch.matchAll(listOf(row(utr = null, txn = null)), listOf(known(ref = null)))
-    assertEquals(7L, (m.single() as RowMatch.Possible).txId)
-  }
-
-  @Test fun differentRefsAreNeverPaired() {
-    val m = StatementMatch.matchAll(listOf(row()), listOf(known(ref = "999999999999")))
-    assertTrue(m.single() is RowMatch.New)
-  }
-
-  @Test fun outsideWindowIsNew() {
-    val m = StatementMatch.matchAll(listOf(row(utr = null)), listOf(known(ref = null, time = t0 + 5 * min)))
-    assertTrue(m.single() is RowMatch.New)
-  }
-
-  @Test fun dateOnlyRowsMatchSameDayAsPossible() {
-    val m = StatementMatch.matchAll(
-      listOf(row(utr = null, precision = TimePrecision.DAY)),
-      listOf(known(ref = null, time = t0 + 120 * min)),
-      dayOf = { it / (24 * 60 * min) },
-    )
-    assertTrue(m.single() is RowMatch.Possible)
-  }
-
-  @Test fun failedPaymentsAreLeftOut() {
-    assertTrue(StatementMatch.matchAll(listOf(row(status = RowStatus.FAILED)), emptyList()).single() is RowMatch.Failed)
-  }
-
-  @Test fun oneSaved_paymentMatchesOnlyOneRow() {
-    val rows = listOf(row(utr = null, txn = null, line = 1), row(utr = null, txn = null, line = 2, time = t0 + 30_000))
-    val m = StatementMatch.matchAll(rows, listOf(known(ref = null)))
-    assertTrue(m[0] is RowMatch.Possible)
-    assertTrue(m[1] is RowMatch.New)
-  }
-
-  @Test fun repeatedLineInSameFileCountsOnce() {
-    val m = StatementMatch.matchAll(listOf(row(line = 3), row(line = 9)), emptyList())
-    assertTrue(m[0] is RowMatch.New)
-    assertEquals(3, (m[1] as RowMatch.RepeatInFile).firstLineNo)
-  }
-
-  @Test fun importingSameFileTwiceAddsNothing() {
-    val rows = (1..50).map { i -> row(line = i, utr = "40001111%04d".format(i), txn = "T%010d".format(i), time = t0 + i * 10 * min) }
-    val first = StatementMatch.matchAll(rows, emptyList())
-    assertTrue(first.all { it is RowMatch.New })
-    // what Import would have saved
-    val saved = rows.mapIndexed { i, r -> KnownTx(i + 100L, r.type, r.amountPaise, r.time, r.utr, r.txnId, r.name, r.accountLast4) }
-    val second = StatementMatch.matchAll(rows, saved)
-    assertTrue(second.all { it is RowMatch.Same && it.fills.isEmpty() })
-  }
-
-  @Test fun txnIdMatchesWhenUtrMissing() {
-    val m = StatementMatch.matchAll(listOf(row(utr = null)), listOf(known(ref = null, txn = "T2612220001", time = t0 + 900 * min)))
-    assertTrue(m.single() is RowMatch.Same)
-  }
+  @Test fun failedLinesAreNotRepeats() =
+    assertEquals(emptyMap<Int, Int>(), StatementMatch.repeats(listOf(row(3, status = RowStatus.FAILED), row(4))))
 
   @Test fun poorNames() {
-    assertTrue(StatementMatch.isPoorName(null))
-    assertTrue(StatementMatch.isPoorName("Unknown SBI"))
-    assertTrue(StatementMatch.isPoorName("paytmqr281005050101@paytm"))
-    assertTrue(StatementMatch.isPoorName("Q81726354"))
-    assertFalse(StatementMatch.isPoorName("Swiggy"))
+    assertTrue(Ledger.isPoorName(null))
+    assertTrue(Ledger.isPoorName("Unknown SBI"))
+    assertTrue(Ledger.isPoorName("paytmqr281005050101@paytm"))
+    assertTrue(Ledger.isPoorName("Q81726354"))
+    assertFalse(Ledger.isPoorName("Swiggy"))
   }
 }
 
@@ -169,6 +81,25 @@ class TableTextTest {
     assertEquals(listOf("46013", "45.5", "Tea Stall"), rows[1].cells)
     assertEquals(2, rows[1].lineNo)
     assertEquals(listOf("x"), rows[2].cells)
+  }
+
+  @Test fun aSmallFileThatUnpacksToTooMuchIsRefused() {
+    for (part in listOf("xl/worksheets/sheet1.xml", "docProps/junk.bin")) {
+      val bomb = zip(part to "0".repeat(3_000_000))
+      assertTrue(bomb.size < 50_000)
+      val e = org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { Xlsx.read(bomb, maxUnpacked = 2_000_000) }
+      assertEquals("TOO_BIG", e.message)
+    }
+  }
+
+  @Test fun onlyFilesInTheStatementFolderAreOpened() {
+    val dir = java.nio.file.Files.createTempDirectory("statements").toFile()
+    assertTrue(PrivateFiles.isIn(dir, "$dir/in-1.pdf"))
+    assertFalse(PrivateFiles.isIn(dir, "$dir/../SQLite/paishe.db"))
+    assertFalse(PrivateFiles.isIn(dir, "/data/data/com.paishe.app/files/SQLite/paishe.db"))
+    assertFalse(PrivateFiles.isIn(dir, "$dir-other/in-1.pdf"))
+    assertFalse(PrivateFiles.isIn(dir, ""))
+    dir.delete()
   }
 
   @Test fun pdfPiecesBecomeLinesAndCells() {

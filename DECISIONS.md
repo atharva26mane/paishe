@@ -13,7 +13,7 @@ Small choices made while building, so nothing is a surprise later.
 - **"Self transfer / Card bill"** exists as a debit category *and* a credit source, and is left out of Spent / Earned / Kept (his answer). If the payee matches one of "My own names", the popup suggests it.
 - **Duplicates**: same UPI ref + same type = same payment. Same type + same amount within ±3 minutes = same payment **only if one came from SMS and the other from an app notification** and they don't carry two different refs. Two SMS for the same amount a minute apart stay two payments (two teas are two teas). An identical message seen again within 24 h is ignored.
 - **A refund keeps the original ref** (e.g. ICICI reversal), so the ref rule also needs the same type.
-- **ICICI "…; NAME credited"** = the payee was credited, so the payment is a DEBIT. The type comes from the verb attached to *my* account first ("Acct XX497 debited"), then from "credited to your A/c" style, then from app wording, then the earliest past-tense word.
+- **ICICI "…; NAME credited"** = the payee was credited, so the payment is a DEBIT. The type comes from the verb attached to *my* account first ("Acct XX222 debited"), then from "credited to your A/c" style, then from app wording, then the earliest past-tense word.
 - **Amounts without Rs/INR/₹** (SBI "debited by 45.00") are read only right after debited/credited/… and must look like money (decimals, commas, or ≤ 6 digits), so phone numbers and refs are never amounts. Balance / available limit amounts are never the payment amount.
 - **Unrecognized**: money-looking but unclear messages go to the Unrecognized list. For app notifications only if they talk about a payment (paid/sent/received/…), so app adverts don't fill the list.
 - **Popup**: native overlay at the bottom of the screen. It doesn't take keyboard focus until you tap a text field; then it moves to the top (above the keyboard) and gets focus. Back / Save / Later give focus back. Untouched for 60 s = Later (stays Pending).
@@ -76,7 +76,7 @@ Small choices made while building, so nothing is a surprise later.
 - **Saved as IMPORTED** (schema 3), source `STATEMENT`, never Pending, never reminded, no popup or notification. Names use the SMS scan's cleaning, name key, joins and "category once per name" rules; "My own names" make it a Self transfer. Need/Want stays blank.
 - **Bank**: Google Pay names the bank ("State Bank of India" → SBI). PhonePe only shows the account's last digits, so the bank already known for that account is used, else "PhonePe".
 - **Own tables** `statement_imports` and `statement_fills` (not the SMS scan's `imports`), so the scan's one-time offer and its "Past imports" list stay about SMS. A payment added by a statement has `stmt_import_id`; details filled into a payment that was already there are written to `statement_fills`, and **Undo** removes the added payments (except ones edited by hand) and puts the filled details back unless they were changed since.
-- **Possible duplicates** are skipped unless he taps Add on each one in the preview.
+- **Possible duplicates** are added but not counted, and wait in Needs review (Jan 2; before, they were skipped unless he tapped Add).
 - **Backup**: the SMS scan's local backup (`files/backups`) is made before every statement import.
 
 ## v0.8.0: "Passbook" look
@@ -93,3 +93,35 @@ Small choices made while building, so nothing is a surprise later.
 - **Notifications** open a screen directly, so the router keeps `(tabs)` underneath (`unstable_settings.anchor`).
 - **Ledger form rows**: the whole row types into its input; keep inputs at least 48 high.
 - **Tap check** (`scripts/tap-check.py`, `tap-check.yml`): push a `tap-check*` branch to tap every control on an Android 16 emulator, with keyboard, large font, dark, three-button bar and update-over-old-version passes. Read the log; it is a list to judge, not a pass / fail.
+
+## Popup, notifications and background (Jan 2)
+- **Open popup is never rebuilt from outside.** What changed elsewhere is read in (`PopupCard.refresh`): boxes he left alone follow the payment, what he entered stays, except a field that was edited later in the app. Save checks, in one database transaction, that the payment is still as the popup read it; otherwise it says so and saves nothing.
+- **Popup closes only after the save is stored.** A failed save stays open with the reason.
+- **Auto-hide** counts 60 s he could see it (not while the screen is off or locked).
+- **A card that just appeared ignores Save / Later for 0.6 s**, so a double tap can't answer the next payment.
+- **"Same payment?"** sits at the top of the open card. It ignores taps for its first 0.6 s, because it pushes the other buttons down. "Decide later" hides it there until the app restarts; it stays in Needs review. "Different payments" answered in the popup puts the second payment in the popup queue.
+- **"Answer"** on a notification goes through an invisible activity (`AnswerActivity`): Android only lets a notification open the app that way. Without "Display over other apps" it opens the payment in the app.
+- **Notifications carry what they are about** (kind + the payment's creation time), so `Notifier.tidy` can correct or remove them after any change, also after a restore that reuses numbers.
+- **Reminder** is marked as sent only when it could be shown; with notifications blocked it is tried again every hour.
+- Anything that changes payments must end with `Pipeline.afterChange` (from JS: `refresh`).
+
+## Screens, totals and backup (Jan 2)
+- **One rule for totals**: `src/lib/totals.ts`. Home, Transactions, Insights, day headings and Copy for AI all add up rows of the `payments` view with it, so they can't differ. `held=1` is never counted and is shown as "₹X under review" beside the total; a held payment that is left out anyway (self transfer, reversed) is not in that figure. A Jest test fails if a screen reads the `transactions` table directly or puts a limit on a payment list.
+- **"This month"** is the whole calendar month on every screen (Insights used to end today), and is worked out again each time a screen loads.
+- **Needs review** (`paishe://review`): possible repeats, flags, unclear messages, missing names, and the joins with Undo. The count on Home is the sum of the first four; "Decide later" only hides a question until the screen is opened again. It replaces the "Unclear SMS" box.
+- **Undo of a join** asks what he means: "They are two payments" (remembered, never asked again) or "Ask me again". A join made by ref number only offers the first: there was no question to go back to.
+- **Missing name** is worked out from the payment, not stored. "Leave blank" is remembered as a closed `NO_NAME` flag. Cash entries, reversed payments and ones still under review are not asked about.
+- **Unclear messages**: amount and money in/out start empty. The likely number is offered as a button, never filled in.
+- **Edit screen** follows the payment: boxes he didn't touch take what another alert filled in, what he typed stays (`src/lib/form.ts`, checked again just before saving). Date and time not touched = the exact time, seconds included.
+- **A category that is left out of totals can't be deleted**, only renamed: deleting it would turn old transfers into spending.
+- **Joined names keep the category rule** one of them had (the newest, if several). The chosen name's own rule wins.
+- **Restore** (`history/Restore.kt`, `backup/RestoreRunner.kt`): the backup is put into an empty database in memory, of the backup's own version, and brought up to date by the same migration an app update runs. Only if that works does it replace the data, in one transaction. So an old backup gets its alerts, joins and questions natively, and a damaged file changes nothing.
+- **Before every restore** the present data is copied to `files/backups/before-restore-*.db` (last 2 kept). If the copy can't be made, the restore is refused. Copy and restore are one transaction, so nothing saved meanwhile is in neither; a restore that fails leaves no copy behind, and an empty or incomplete copy is never put back. Backup screen → "Go back to before it".
+- **After a restore**: numbers already used are never given to a new payment; category changes from an AI reply to an older copy are left out; an unfinished SMS scan is cancelled; the fingerprint lock stays on if it was on (a backup can switch it on, not off).
+- **Backup file** is read at one moment in time, and now also holds every alert, answer and join, and the highest used numbers. It is not encrypted; the screen says so.
+- **Copy for AI** marks every line that is in no total and gives Paishe's own totals. Clipboard text is marked sensitive.
+- **Alert log export** is a text file saved to a folder he picks, the same way as the backup. Names, account digits and refs are hidden; amounts and times are not.
+- **Lock**: hidden in the recent-apps list while on (own screenshots still work on Android 13+). If the setting can't be read it stays locked. If the phone has no screen lock left, the lock screen says so and offers to turn Paishe's lock off: whoever removed the phone's lock needed its PIN.
+- **Statement files**: only files in Paishe's own statement folder are opened, whatever path a link gives; a share must be a `content://` link from another app. Copies left by a killed app are deleted at the next start. An Excel file may unpack to 50 MB at most.
+- **Setup** ticks notification access only while Android has the reader connected. Home warns if it is still off 15 seconds after the app started.
+- **Samples and tests** use invented accounts (1111, 222), refs and names only.

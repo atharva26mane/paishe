@@ -31,6 +31,15 @@
       </intent-filter>
     </receiver>
 
+    <!-- "Answer" on a payment notification: shows the popup, or opens the app. Has no screen of its own. -->
+    <activity
+      android:name="expo.modules.paishenative.receivers.AnswerActivity"
+      android:exported="false"
+      android:excludeFromRecents="true"
+      android:noHistory="true"
+      android:taskAffinity=""
+      android:theme="@android:style/Theme.NoDisplay" />
+
     <receiver
       android:name="expo.modules.paishenative.receivers.ActionReceiver"
       android:exported="false" />

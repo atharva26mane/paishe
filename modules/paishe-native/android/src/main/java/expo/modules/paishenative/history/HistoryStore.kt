@@ -1,8 +1,9 @@
 package expo.modules.paishenative.history
 
+import expo.modules.paishenative.ledger.Alert
+import expo.modules.paishenative.ledger.Kind
+import expo.modules.paishenative.ledger.Ledger
 import expo.modules.paishenative.logic.Banks
-import expo.modules.paishenative.logic.Dedupe
-import expo.modules.paishenative.logic.ExistingTx
 import expo.modules.paishenative.logic.Formats
 import expo.modules.paishenative.logic.History
 import expo.modules.paishenative.logic.Names
@@ -15,7 +16,11 @@ import expo.modules.paishenative.logic.TxParser
 import expo.modules.paishenative.logic.TxType
 
 /** One SMS from the phone's inbox. [id] is the inbox row id, [date] the time the phone got it. */
-data class SmsMsg(val id: Long, val address: String?, val body: String, val date: Long)
+data class SmsMsg(
+  val id: Long, val address: String?, val body: String, val date: Long,
+  /** The network's time stamp, the same one the live receiver got. 0 if the phone doesn't keep it. */
+  val dateSent: Long = 0,
+)
 
 data class ImportRow(
   val id: Long,
@@ -40,6 +45,8 @@ data class Preview(
   val earned: Long,
   val refunds: Long,
   val leftOut: Int,
+  /** Of the new ones: how many might already be saved, and will wait in Needs review. */
+  val toReview: Int = 0,
 )
 
 data class CommitResult(val imported: Int, val already: Int, val unrecognized: Int)
@@ -144,8 +151,8 @@ class HistoryStore(val db: SqlDb, private val clock: () -> Long = { System.curre
   private fun stage(importId: Long, key: String, kind: String, p: ParsedTx?, m: SmsMsg, bank: String, fk: String?, own: List<String>) {
     if (p == null) {
       db.exec(
-        "INSERT OR IGNORE INTO import_staging(import_id,sms_key,kind,raw_text,sender,bank,format_key,occurred_at) VALUES(?,?,?,?,?,?,?,?)",
-        importId, key, kind, m.body, m.address, bank, fk, m.date,
+        "INSERT OR IGNORE INTO import_staging(import_id,sms_key,kind,raw_text,sender,bank,format_key,occurred_at,sent_at) VALUES(?,?,?,?,?,?,?,?,?)",
+        importId, key, kind, m.body, m.address, bank, fk, m.date, m.dateSent.takeIf { it > 0 },
       )
       return
     }
@@ -154,9 +161,9 @@ class HistoryStore(val db: SqlDb, private val clock: () -> Long = { System.curre
     if (role == null && OwnNames.matches(p.merchantOrPerson, own)) role = Roles.SELF_TRANSFER
     db.exec(
       "INSERT OR IGNORE INTO import_staging(import_id,sms_key,kind,type,amount_paise,merchant,merchant_raw,name_key,account_last4,upi_ref," +
-        "balance_after_paise,raw_text,sender,bank,occurred_at,suggested_role) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "balance_after_paise,raw_text,sender,bank,occurred_at,suggested_role,sent_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       importId, key, kind, p.type.name, p.amountPaise, name, p.merchantOrPerson, Names.key(name), p.accountLast4, p.upiRef,
-      p.balanceAfterPaise, m.body, m.address, bank, m.date, role,
+      p.balanceAfterPaise, m.body, m.address, bank, m.date, role, m.dateSent.takeIf { it > 0 },
     )
   }
 
@@ -164,222 +171,174 @@ class HistoryStore(val db: SqlDb, private val clock: () -> Long = { System.curre
     db.exec("UPDATE imports SET status='READY', finished_at=? WHERE id=? AND status='SCANNING'", clock(), importId)
   }
 
-  // ------------------------------------------------------------ plan / preview
+  // ------------------------------------------------------------ preview / import / undo
 
-  private data class Staged(
-    val id: Long, val key: String, val type: TxType, val amount: Long, val time: Long, val ref: String?,
-    val raw: String, val role: String?, val row: Map<String, Any?>,
-  )
+  private data class Applied(val fresh: Int, val already: Int, val unrec: Int, val toReview: Int, val found: Int)
 
-  private data class Plan(
-    val fresh: List<Staged>,
-    /** staged sms -> new staged item it is the same payment as (inside this scan) */
-    val dupOf: Map<Staged, Staged>,
-    /** staged sms -> existing transaction id */
-    val already: Map<Staged, Long>,
-    val unrec: List<Map<String, Any?>>,
-    /** new REFUNDs that cancel a new or existing DEBIT (failed + reversed) */
-    val reversedFresh: Set<Staged>,
-    val reversedExisting: Set<Long>,
-  )
-
-  private fun stagedTx(importId: Long): List<Staged> =
-    db.query("SELECT * FROM import_staging WHERE import_id=? AND kind='TX' ORDER BY occurred_at, id", importId).map { r ->
-      Staged(
-        r.l("id")!!, r.s("sms_key")!!, TxType.valueOf(r.s("type")!!), r.l("amount_paise")!!, r.l("occurred_at")!!,
-        r.s("upi_ref"), r.s("raw_text")!!, r.s("suggested_role"), r,
+  /** Puts the staged messages through the same matching as live alerts, oldest first. */
+  private fun apply(ledger: Ledger, importId: Long): Applied = ledger.batch {
+    val claimed = HashSet<Long>()
+    val now = clock()
+    var fresh = 0
+    var already = 0
+    var unrec = 0
+    var toReview = 0
+    var found = 0
+    for (r in db.query("SELECT * FROM import_staging WHERE import_id=? ORDER BY occurred_at, id", importId)) {
+      val key = r.s("sms_key")!!
+      val isTx = r.s("kind") == "TX"
+      if (isTx) found++
+      if (db.one("SELECT 1 AS x FROM scanned_sms WHERE sms_key=?", key) != null) {
+        if (isTx) already++
+        continue
+      }
+      val at = r.l("occurred_at")!!
+      val out = ledger.ingest(
+        Alert(Sources.SMS, r.s("sender"), r.s("raw_text")!!, receivedAt = at, sentAt = r.l("sent_at"), importId = importId),
+        claimed,
+      )
+      var kind = "KNOWN"
+      var unrecId: Long? = null
+      when (out.kind) {
+        Kind.NEW, Kind.ASK -> {
+          fresh++
+          if (out.kind == Kind.ASK) toReview++
+          kind = "TX"
+        }
+        Kind.UNRECOGNIZED -> {
+          unrec++
+          kind = "UNREC"
+          unrecId = db.one("SELECT unrec_id FROM evidence WHERE id=?", out.evidenceId)?.l("unrec_id")
+        }
+        Kind.REPEAT, Kind.JOINED -> {
+          if (isTx) already++
+          if (out.txId != null && db.one("SELECT 1 AS x FROM transactions WHERE id=? AND import_id=?", out.txId, importId) != null) kind = "DUP"
+        }
+        else -> kind = "IGNORED"
+      }
+      db.exec(
+        "INSERT OR IGNORE INTO scanned_sms(sms_key,import_id,kind,tx_id,unrec_id,created_at) VALUES(?,?,?,?,?,?)",
+        key, importId, kind, out.txId, unrecId, now,
       )
     }
-
-  private fun toParsed(s: Staged) = ParsedTx(
-    type = s.type, amountPaise = s.amount, merchantOrPerson = s.row.s("merchant_raw"), accountLast4 = s.row.s("account_last4"),
-    upiRef = s.ref, balanceAfterPaise = s.row.l("balance_after_paise"), rawText = s.raw, source = Sources.SMS,
-    sender = s.row.s("sender"), time = s.time, suggestedRole = s.role,
-  )
-
-  /** Same candidates as the live pipeline (Repo.dedupeCandidates). */
-  private fun candidates(p: ParsedTx): List<ExistingTx> =
-    db.query(
-      "SELECT id,type,amount_paise,occurred_at,upi_ref,source FROM transactions WHERE " +
-        "(type=? AND occurred_at BETWEEN ? AND ?) OR (upi_ref IS NOT NULL AND upi_ref=?) ORDER BY id DESC LIMIT 50",
-      p.type.name, p.time - 10 * 60_000, p.time + 10 * 60_000, p.upiRef ?: "\u0000none",
-    ).map { ExistingTx(it.l("id")!!, TxType.valueOf(it.s("type")!!), it.l("amount_paise")!!, it.l("occurred_at")!!, it.s("upi_ref"), it.s("source")!!) }
-
-  /** The live receiver already saved this very SMS (same text, amount and type, within a day and a half). */
-  private fun sameTextSaved(s: Staged, used: Set<Long>): Long? {
-    val body = TxParser.normalize(s.raw)
-    val rows = db.query(
-      "SELECT id, raw_text, occurred_at FROM transactions WHERE source='SMS' AND type=? AND amount_paise=? AND occurred_at BETWEEN ? AND ?",
-      s.type.name, s.amount, s.time - 36 * 3600_000L, s.time + 36 * 3600_000L,
-    )
-    // the closest one in time, and each saved payment matches one old SMS at most
-    return rows.filter { it.l("id")!! !in used && TxParser.normalize(it.s("raw_text") ?: "").contains(body) }
-      .minByOrNull { kotlin.math.abs(it.l("occurred_at")!! - s.time) }?.l("id")
+    Applied(fresh, already, unrec, toReview, found)
   }
 
-  private fun plan(importId: Long): Plan {
-    val fresh = mutableListOf<Staged>()
-    val dupOf = LinkedHashMap<Staged, Staged>()
-    val already = LinkedHashMap<Staged, Long>()
-    for (s in stagedTx(importId)) {
-      if (db.one("SELECT 1 AS x FROM scanned_sms WHERE sms_key=?", s.key) != null) {
-        already[s] = -1
-        continue
-      }
-      val p = toParsed(s)
-      val existing = Dedupe.findDuplicate(p, candidates(p)) ?: sameTextSaved(s, already.values.toSet())
-      if (existing != null) {
-        already[s] = existing
-        continue
-      }
-      // two SMS about the same payment inside this scan (same ref + type)
-      val twin = if (s.ref != null) fresh.firstOrNull { it.ref == s.ref && it.type == s.type } else null
-      if (twin != null) {
-        dupOf[s] = twin
-        continue
-      }
-      fresh.add(s)
-    }
-    val reversedFresh = mutableSetOf<Staged>()
-    val reversedExisting = mutableSetOf<Long>()
-    for (r in fresh.filter { it.type == TxType.REFUND && it.ref != null }) {
-      val debit = fresh.firstOrNull { it.type == TxType.DEBIT && it.ref == r.ref && it.amount == r.amount && it !in reversedFresh }
-      if (debit != null) {
-        reversedFresh.add(debit)
-        reversedFresh.add(r)
-        continue
-      }
-      val ex = db.one(
-        "SELECT id FROM transactions WHERE type='DEBIT' AND upi_ref=? AND amount_paise=? LIMIT 1", r.ref, r.amount,
-      )?.l("id")
-      if (ex != null) {
-        reversedExisting.add(ex)
-        reversedFresh.add(r)
-      }
-    }
-    val unrec = db.query(
-      "SELECT * FROM import_staging s WHERE import_id=? AND kind='UNREC' AND NOT EXISTS (SELECT 1 FROM scanned_sms k WHERE k.sms_key=s.sms_key) ORDER BY occurred_at, id",
-      importId,
-    )
-    return Plan(fresh, dupOf, already, unrec, reversedFresh, reversedExisting)
-  }
+  /** Thrown to undo a trial import once its numbers have been read. */
+  private class TrialRun(val preview: Preview) : RuntimeException()
 
-  /** What the Import button would do. Totals leave out self transfers and failed + reversed payments. */
+  /**
+   * What the Import button would do: the import itself, run and then rolled back, so the numbers can't
+   * differ from what gets saved. Totals leave out self transfers, reversed payments and held ones.
+   */
   fun preview(importId: Long): Preview {
     val imp = db.one("SELECT * FROM imports WHERE id=?", importId) ?: error("No such scan")
-    val p = plan(importId)
-    var spent = 0L
-    var earned = 0L
-    var refunds = 0L
-    var leftOut = 0
-    for (s in p.fresh) {
-      if (s.role == Roles.SELF_TRANSFER || s in p.reversedFresh) {
-        leftOut++
-        continue
+    try {
+      db.tx<Unit> {
+        val a = apply(Ledger(db, clock = clock), importId)
+        val counted = "FROM payments t LEFT JOIN categories c ON c.id=t.category_id WHERE t.import_id=$importId " +
+          "AND t.out_of_totals IS NULL AND COALESCE(c.skip_totals,0)=0 AND t.held=0"
+        fun sum(type: TxType) = db.long("SELECT COALESCE(SUM(t.amount_paise),0) $counted AND t.type=?", type.name) ?: 0L
+        val times = db.one("SELECT MIN(occurred_at) AS a, MAX(occurred_at) AS b FROM import_staging WHERE import_id=? AND kind='TX'", importId)
+        val leftOut = db.long(
+          "SELECT COUNT(*) FROM payments t LEFT JOIN categories c ON c.id=t.category_id WHERE t.import_id=? " +
+            "AND (t.out_of_totals IS NOT NULL OR COALESCE(c.skip_totals,0)=1)",
+          importId,
+        ) ?: 0L
+        throw TrialRun(
+          Preview(
+            importId = importId,
+            checked = imp.l("checked") ?: 0,
+            found = a.found,
+            newCount = a.fresh,
+            already = a.already + (imp.l("known") ?: 0).toInt(),
+            notUnderstood = a.unrec,
+            personal = imp.l("personal") ?: 0,
+            from = times?.l("a"),
+            to = times?.l("b"),
+            spent = sum(TxType.DEBIT),
+            earned = sum(TxType.CREDIT),
+            refunds = sum(TxType.REFUND),
+            leftOut = leftOut.toInt(),
+            toReview = a.toReview,
+          ),
+        )
       }
-      when (s.type) {
-        TxType.DEBIT -> spent += s.amount
-        TxType.CREDIT -> earned += s.amount
-        TxType.REFUND -> refunds += s.amount
-      }
+    } catch (t: TrialRun) {
+      return t.preview
     }
-    val times = p.fresh.map { it.time } + p.already.keys.map { it.time } + p.dupOf.keys.map { it.time }
-    return Preview(
-      importId = importId,
-      checked = imp.l("checked") ?: 0,
-      found = p.fresh.size + p.already.size + p.dupOf.size,
-      newCount = p.fresh.size,
-      already = p.already.size + p.dupOf.size + (imp.l("known") ?: 0).toInt(),
-      notUnderstood = p.unrec.size,
-      personal = imp.l("personal") ?: 0,
-      from = times.minOrNull(),
-      to = times.maxOrNull(),
-      spent = spent,
-      earned = earned,
-      refunds = refunds,
-      leftOut = leftOut,
-    )
+    error("Preview failed")
   }
-
-  // ------------------------------------------------------------ import
-
-  private fun selfCategory(kind: String): Long? =
-    db.one("SELECT id FROM categories WHERE kind=? AND role='SELF_TRANSFER' LIMIT 1", kind)?.l("id")
 
   /** Saves the scan as IMPORTED payments. Never shows popups or reminders (callers don't). */
   fun commit(importId: Long, backupPath: String?): CommitResult = db.tx {
     val imp = getImport(importId) ?: error("No such scan")
     check(imp.status == "READY") { "This scan is not ready to import" }
-    val p = plan(importId)
-    val now = clock()
-    val ids = HashMap<Staged, Long>()
-    for (s in p.fresh) {
-      val r = s.row
-      val kind = kindFor(s.type)
-      val nameKey = r.s("name_key")
-      var catId: Long? = null
-      if (s.role == Roles.SELF_TRANSFER) catId = selfCategory(kind)
-      if (catId == null) catId = ruleCategory(nameKey, kind)
-      val id = db.insert(
-        "INSERT INTO transactions(type,amount_paise,merchant,account_last4,upi_ref,balance_after_paise,raw_text,source,sender," +
-          "occurred_at,created_at,updated_at,category_id,status,suggested_role,reminded,merchant_raw,name_key,bank,import_id,sms_key," +
-          "user_edited,category_by,out_of_totals) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'IMPORTED',?,1,?,?,?,?,?,0,?,?)",
-        s.type.name, s.amount, r.s("merchant"), r.s("account_last4"), s.ref, r.l("balance_after_paise"), s.raw, Sources.SMS,
-        r.s("sender"), s.time, now, now, catId, s.role, r.s("merchant_raw"), nameKey, r.s("bank"), importId, s.key,
-        if (catId != null) "RULE" else null, if (s in p.reversedFresh) "REVERSED" else null,
-      )
-      ids[s] = id
-      db.exec("INSERT OR IGNORE INTO scanned_sms(sms_key,import_id,kind,tx_id,created_at) VALUES(?,?,'TX',?,?)", s.key, importId, id, now)
-    }
-    for ((s, twin) in p.dupOf) {
-      val id = ids[twin]!!
-      db.exec("UPDATE transactions SET raw_text = raw_text || ? WHERE id=?", "\n---\n" + s.raw, id)
-      db.exec("INSERT OR IGNORE INTO scanned_sms(sms_key,import_id,kind,tx_id,created_at) VALUES(?,?,'DUP',?,?)", s.key, importId, id, now)
-    }
-    for ((s, existing) in p.already) {
-      if (existing < 0) continue
-      db.exec("INSERT OR IGNORE INTO scanned_sms(sms_key,import_id,kind,tx_id,created_at) VALUES(?,?,'KNOWN',?,?)", s.key, importId, existing, now)
-    }
-    for (id in p.reversedExisting) db.exec("UPDATE transactions SET out_of_totals='REVERSED' WHERE id=?", id)
-    for (u in p.unrec) {
-      val uid = db.insert(
-        "INSERT INTO unrecognized(raw_text,sender,source,received_at,status,import_id,sms_key,format_key,bank) VALUES(?,?,?,?,'OPEN',?,?,?,?)",
-        u.s("raw_text"), u.s("sender"), Sources.SMS, u.l("occurred_at"), importId, u.s("sms_key"), u.s("format_key"), u.s("bank"),
-      )
-      db.exec("INSERT OR IGNORE INTO scanned_sms(sms_key,import_id,kind,unrec_id,created_at) VALUES(?,?,'UNREC',?,?)", u.s("sms_key"), importId, uid, now)
-    }
+    val a = apply(Ledger(db, clock = clock), importId)
     db.exec("DELETE FROM import_staging WHERE import_id=?", importId)
-    val already = p.already.size + p.dupOf.size
     db.exec(
       "UPDATE imports SET status='IMPORTED', imported_at=?, backup_path=?, new_count=?, already_count=?, unrec_count=? WHERE id=?",
-      now, backupPath, p.fresh.size, already, p.unrec.size, importId,
+      clock(), backupPath, a.fresh, a.already, a.unrec, importId,
     )
-    CommitResult(p.fresh.size, already, p.unrec.size)
+    CommitResult(a.fresh, a.already, a.unrec)
   }
 
-  /** Removes what an import added, except payments edited by hand. */
+  /**
+   * Removes what an import added. Kept: payments edited by hand, payments something else also reported
+   * (a live alert, a statement), and ones he deleted (so a rescan doesn't bring them back).
+   */
   fun undo(importId: Long): UndoResult = db.tx {
     val imp = getImport(importId) ?: error("No such import")
     check(imp.status == "IMPORTED") { "Only a finished import can be undone" }
-    val removed = db.update("DELETE FROM transactions WHERE import_id=? AND user_edited=0", importId)
-    val kept = db.long("SELECT COUNT(*) FROM transactions WHERE import_id=?", importId)?.toInt() ?: 0
+    val ledger = Ledger(db, clock = clock)
+    ledger.releaseImport("import_id", importId)
+    // messages this import filed under payments that were saved before it
+    for (e in db.query(
+      "SELECT e.id AS id FROM evidence e JOIN transactions t ON t.id=e.tx_id WHERE e.import_id=? AND COALESCE(t.import_id,-1)<>? AND t.deleted_at IS NULL",
+      importId, importId,
+    )) {
+      for (j in db.query("SELECT id FROM joins WHERE evidence_id=? AND undone_at IS NULL", e.l("id"))) ledger.undoJoin(j.l("id")!!)
+      db.exec("DELETE FROM evidence WHERE id=?", e.l("id"))
+    }
+    var removed = 0
+    var kept = 0
+    for (t in db.query("SELECT id, user_edited, deleted_at, stmt_import_id, merged_into FROM transactions WHERE import_id=?", importId)) {
+      val id = t.l("id")!!
+      val elsewhere = t["stmt_import_id"] != null ||
+        db.long("SELECT COUNT(*) FROM evidence WHERE tx_id=? AND (import_id IS NULL OR import_id<>?)", id, importId)!! > 0
+      if (t["deleted_at"] != null || t["merged_into"] != null) continue
+      if (t.l("user_edited") == 1L) { kept++; continue }
+      if (elsewhere) { db.exec("UPDATE transactions SET import_id=NULL WHERE id=?", id); kept++; continue }
+      removePayment(id)
+      removed++
+    }
     val unrecRemoved = db.update(
       "DELETE FROM unrecognized WHERE import_id=? AND (tx_id IS NULL OR tx_id NOT IN (SELECT id FROM transactions))",
       importId,
     )
+    db.exec("DELETE FROM evidence WHERE unrec_id IS NOT NULL AND unrec_id NOT IN (SELECT id FROM unrecognized) AND tx_id IS NULL")
     db.exec(
-      "DELETE FROM scanned_sms WHERE import_id=? AND NOT (tx_id IS NOT NULL AND kind IN ('TX','DUP') AND tx_id IN (SELECT id FROM transactions WHERE import_id=?))",
-      importId, importId,
+      "DELETE FROM scanned_sms WHERE import_id=? AND (tx_id IS NULL OR tx_id NOT IN (SELECT id FROM transactions)) " +
+        "AND (unrec_id IS NULL OR unrec_id NOT IN (SELECT id FROM unrecognized))",
+      importId,
     )
-    // a "reversed" pair whose other half is gone counts again
-    db.exec(
-      """UPDATE transactions SET out_of_totals=NULL WHERE out_of_totals='REVERSED' AND NOT EXISTS (
-           SELECT 1 FROM transactions o WHERE o.id<>transactions.id AND o.upi_ref=transactions.upi_ref
-           AND o.amount_paise=transactions.amount_paise AND o.out_of_totals='REVERSED')""",
-    )
+    ledger.recompute()
     db.exec("UPDATE imports SET status='UNDONE', undone_at=?, kept_count=? WHERE id=?", clock(), kept, importId)
     UndoResult(removed, kept, unrecRemoved)
   }
+
+  /** A payment an import created and nothing else vouches for. */
+  internal fun removePayment(id: Long) {
+    db.exec("DELETE FROM evidence WHERE tx_id=?", id)
+    db.exec("DELETE FROM pairs WHERE tx_a=? OR tx_b=?", id, id)
+    db.exec("DELETE FROM flags WHERE tx_id=?", id)
+    db.exec("DELETE FROM owed_payments WHERE tx_id=? OR owed_id IN (SELECT id FROM owed WHERE origin_tx_id=?)", id, id)
+    db.exec("DELETE FROM owed WHERE origin_tx_id=?", id)
+    db.exec("DELETE FROM transactions WHERE id=?", id)
+  }
+
+  private fun selfCategory(kind: String): Long? =
+    db.one("SELECT id FROM categories WHERE kind=? AND role='SELF_TRANSFER' LIMIT 1", kind)?.l("id")
 
   // ------------------------------------------------------------ names
 
@@ -410,7 +369,7 @@ class HistoryStore(val db: SqlDb, private val clock: () -> Long = { System.curre
     if (skip || categoryId == null) return@tx 0
     val typeSql = if (kind == "CATEGORY") "type='DEBIT'" else "type IN ('CREDIT','REFUND')"
     val eff = effKey("transactions")
-    val where = "$eff=? AND $typeSql AND (category_by IS NULL OR category_by='RULE')"
+    val where = "$eff=? AND $typeSql AND (category_id IS NULL OR category_by IS NULL OR category_by='RULE') AND deleted_at IS NULL AND merged_into IS NULL"
     val n = db.update("UPDATE transactions SET category_id=?, category_by='RULE', updated_at=? WHERE $where", categoryId, clock(), key)
     // a Pending payment that is now complete leaves Pending (same rule as the popup)
     db.exec(
@@ -425,7 +384,7 @@ class HistoryStore(val db: SqlDb, private val clock: () -> Long = { System.curre
 
   fun joinSuggestions(): List<List<Names.NameInfo>> {
     val names = db.query(
-      "SELECT name_key, MAX(merchant) AS merchant, COUNT(*) AS n FROM transactions WHERE name_key IS NOT NULL GROUP BY name_key",
+      "SELECT name_key, MAX(merchant) AS merchant, COUNT(*) AS n FROM payments WHERE name_key IS NOT NULL GROUP BY name_key",
     ).map { Names.NameInfo(it.s("name_key")!!, it.s("merchant") ?: it.s("name_key")!!, (it.l("n") ?: 0).toInt()) }
     val joined = db.query("SELECT member_key, group_key FROM name_joins").associate { it.s("member_key")!! to it.s("group_key")!! }
     // show a group by its chosen name
@@ -438,6 +397,17 @@ class HistoryStore(val db: SqlDb, private val clock: () -> Long = { System.curre
   fun joinNames(keys: List<String>, mainKey: String, groupName: String) = db.tx {
     val all = (keys + mainKey).distinct()
     val now = clock()
+    // A category he picked for one of the names stays the rule for the joined name (the newest one, if
+    // several have one). The name's own rule is left in place, for when he un-joins.
+    val ruleKeys = all.flatMap { listOf(it, effectiveKey(it)!!) }.distinct()
+    for (kind in listOf("CATEGORY", "SOURCE")) {
+      if (db.one("SELECT 1 AS x FROM name_rules WHERE name_key=? AND kind=?", mainKey, kind) != null) continue
+      ruleKeys.mapNotNull { db.one("SELECT category_id, skip, updated_at FROM name_rules WHERE name_key=? AND kind=?", it, kind) }
+        .maxByOrNull { it.l("updated_at") ?: 0 }
+        ?.let {
+          db.exec("INSERT INTO name_rules(name_key,kind,category_id,skip,updated_at) VALUES(?,?,?,?,?)", mainKey, kind, it.l("category_id"), it.l("skip"), it.l("updated_at"))
+        }
+    }
     // names already in one of these groups move along
     for (k in all) db.exec("UPDATE name_joins SET group_key=?, group_name=? WHERE group_key=?", mainKey, groupName, k)
     for (k in all) db.exec("INSERT OR REPLACE INTO name_joins(member_key,group_key,group_name,created_at) VALUES(?,?,?,?)", k, mainKey, groupName, now)
@@ -486,27 +456,13 @@ class HistoryStore(val db: SqlDb, private val clock: () -> Long = { System.curre
       return@tx db.update("UPDATE unrecognized SET status='DISMISSED' WHERE status='OPEN' AND format_key=?", formatKey)
     }
     val rule = FormatRule(action, type, amountIndex)
-    val now = clock()
+    val ledger = Ledger(db, clock = clock)
     var n = 0
     for (u in db.query("SELECT * FROM unrecognized WHERE status='OPEN' AND format_key=?", formatKey)) {
       val text = u.s("raw_text") ?: continue
       val source = u.s("source") ?: Sources.SMS
-      val p = txFromFormat(text, u.s("sender"), source, u.l("received_at") ?: now, rule) ?: continue
-      val importId = u.l("import_id")
-      val bank = u.s("bank") ?: Banks.fromSender(source, u.s("sender"))
-      val name = Names.clean(p.merchantOrPerson) ?: if (importId != null) Names.unknown(bank) else null
-      val nameKey = Names.key(name)
-      val catId = ruleCategory(nameKey, kindFor(p.type))
-      val txId = db.insert(
-        "INSERT INTO transactions(type,amount_paise,merchant,raw_text,source,sender,occurred_at,created_at,updated_at,category_id,status," +
-          "suggested_role,reminded,merchant_raw,name_key,bank,import_id,sms_key,category_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?)",
-        p.type.name, p.amountPaise, name, text, source, u.s("sender"), p.time, now, now, catId,
-        if (importId != null) "IMPORTED" else "PENDING", p.suggestedRole, p.merchantOrPerson, nameKey, bank, importId, u.s("sms_key"),
-        if (catId != null) "RULE" else null,
-      )
-      db.exec("UPDATE unrecognized SET status='CONVERTED', tx_id=? WHERE id=?", txId, u.l("id"))
-      db.exec("UPDATE scanned_sms SET kind='TX', tx_id=? WHERE unrec_id=?", txId, u.l("id"))
-      n++
+      val p = txFromFormat(text, u.s("sender"), source, u.l("received_at") ?: clock(), rule) ?: continue
+      if (ledger.convertUnrecognized(u.l("id")!!, p.type, p.amountPaise, p.merchantOrPerson, byHand = false) != null) n++
     }
     n
   }

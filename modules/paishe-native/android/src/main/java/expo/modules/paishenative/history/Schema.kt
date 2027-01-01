@@ -1,16 +1,19 @@
 package expo.modules.paishenative.history
 
+import expo.modules.paishenative.ledger.Migration4
 import expo.modules.paishenative.logic.Banks
 import expo.modules.paishenative.logic.Formats
 import expo.modules.paishenative.logic.Names
 
 /**
  * The database schema. Runs natively on first open (PaisheDb), and in JVM tests on sqlite-jdbc.
+ * Version 4 (evidence): every alert is kept on its own, payments can be joined and un-joined, deleted
+ * payments are remembered, and possible duplicates wait for his answer.
  * Version 2 (SMS history scan): status IMPORTED, name/bank columns, import tables, name joins and rules,
  * Unrecognized formats.
  */
 object Schema {
-  const val VERSION = 3
+  const val VERSION = 4
 
   fun migrate(db: SqlDb, from: Int, to: Int) {
     var v = from
@@ -19,6 +22,7 @@ object Schema {
         0 -> v1(db)
         1 -> v2(db)
         2 -> v3(db)
+        3 -> v4(db)
       }
       v++
     }
@@ -359,5 +363,112 @@ object Schema {
       )
       """.trimIndent(),
     )
+  }
+
+  /**
+   * Version 4. One row per alert in [evidence]; transactions are never hard-deleted by the user
+   * (deleted_at) or by a join (merged_into), so a late alert can't bring one back and a join can be
+   * undone. Reads go through the "payments" view, which hides both.
+   */
+  fun v4(db: SqlDb) {
+    db.exec("ALTER TABLE transactions ADD COLUMN deleted_at INTEGER")
+    db.exec("ALTER TABLE transactions ADD COLUMN merged_into INTEGER")
+    // 1 = not counted until he answers a question about it (possible duplicate, unknown sender)
+    db.exec("ALTER TABLE transactions ADD COLUMN held INTEGER NOT NULL DEFAULT 0")
+    db.exec(
+      """
+      CREATE TABLE IF NOT EXISTS evidence (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tx_id INTEGER,
+        source_key TEXT NOT NULL,
+        source TEXT NOT NULL,
+        sender TEXT,
+        raw_text TEXT,
+        text_hash TEXT,
+        received_at INTEGER NOT NULL,
+        sent_at INTEGER,
+        msg_date INTEGER,
+        post_key TEXT,
+        type TEXT,
+        amount_paise INTEGER,
+        name TEXT,
+        account_last4 TEXT,
+        upi_ref TEXT,
+        app_txn_id TEXT,
+        decision TEXT NOT NULL,
+        reason TEXT,
+        unrec_id INTEGER,
+        import_id INTEGER,
+        stmt_import_id INTEGER,
+        created_at INTEGER NOT NULL
+      )
+      """.trimIndent(),
+    )
+    for (col in listOf("tx_id", "text_hash", "upi_ref", "app_txn_id", "post_key", "decision", "unrec_id")) {
+      db.exec("CREATE INDEX IF NOT EXISTS idx_ev_$col ON evidence($col)")
+    }
+    db.exec("CREATE INDEX IF NOT EXISTS idx_ev_amount ON evidence(amount_paise, received_at)")
+    db.exec("CREATE INDEX IF NOT EXISTS idx_tx_merged ON transactions(merged_into)")
+    db.exec(
+      """
+      CREATE TABLE IF NOT EXISTS pairs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tx_a INTEGER NOT NULL,
+        tx_b INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','SAME','DIFFERENT','CLOSED')),
+        repost INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        decided_at INTEGER,
+        UNIQUE (tx_a, tx_b)
+      )
+      """.trimIndent(),
+    )
+    db.exec(
+      """
+      CREATE TABLE IF NOT EXISTS flags (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tx_id INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        detail TEXT,
+        status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','DONE')),
+        created_at INTEGER NOT NULL,
+        UNIQUE (tx_id, kind)
+      )
+      """.trimIndent(),
+    )
+    db.exec(
+      """
+      CREATE TABLE IF NOT EXISTS joins (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        keep_id INTEGER NOT NULL,
+        drop_id INTEGER,
+        evidence_id INTEGER,
+        how TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        undone_at INTEGER
+      )
+      """.trimIndent(),
+    )
+    db.exec("CREATE INDEX IF NOT EXISTS idx_pairs_b ON pairs(tx_b)")
+    db.exec("CREATE INDEX IF NOT EXISTS idx_pairs_status ON pairs(status)")
+    // what a join changed, so undo can put every value back (old/new keep their SQLite types)
+    db.exec(
+      """
+      CREATE TABLE IF NOT EXISTS join_changes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        join_id INTEGER NOT NULL,
+        tbl TEXT NOT NULL,
+        row_id INTEGER NOT NULL,
+        op TEXT NOT NULL CHECK (op IN ('SET','DEL')),
+        col TEXT NOT NULL,
+        old_value,
+        new_value
+      )
+      """.trimIndent(),
+    )
+    db.exec("CREATE INDEX IF NOT EXISTS idx_join_changes ON join_changes(join_id)")
+    db.exec("ALTER TABLE import_staging ADD COLUMN sent_at INTEGER")
+    db.exec("CREATE VIEW IF NOT EXISTS payments AS SELECT * FROM transactions WHERE deleted_at IS NULL AND merged_into IS NULL")
+    Migration4.run(db)
   }
 }

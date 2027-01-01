@@ -1,17 +1,25 @@
 package expo.modules.paishenative
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PersistableBundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.WindowManager
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import expo.modules.paishenative.core.Answer
+import expo.modules.paishenative.core.AndroidSqlDb
+import expo.modules.paishenative.core.answerFromJson
+import expo.modules.paishenative.ledger.AlertExport
+import expo.modules.paishenative.ledger.Alert
+import expo.modules.paishenative.ledger.Decided
 import expo.modules.paishenative.core.DataBus
 import expo.modules.paishenative.core.DbBridge
 import expo.modules.paishenative.core.Notifier
@@ -19,8 +27,10 @@ import expo.modules.paishenative.core.PaisheDb
 import expo.modules.paishenative.core.Pipeline
 import expo.modules.paishenative.core.Reminders
 import expo.modules.paishenative.core.Repo
+import expo.modules.paishenative.backup.RestoreRunner
 import expo.modules.paishenative.listener.PaisheNotificationListener
 import expo.modules.paishenative.history.Preview
+import expo.modules.paishenative.history.Restore
 import expo.modules.paishenative.logic.Sources
 import expo.modules.paishenative.scan.LocalBackup
 import expo.modules.paishenative.scan.ScanRunner
@@ -78,6 +88,39 @@ class PaisheNativeModule : Module() {
       true
     }
 
+    /** Several reads at one moment in time (nothing can be saved in between), for a backup. */
+    AsyncFunction("dbSnapshot") { queries: List<String> ->
+      val db = PaisheDb.get(context)
+      db.beginTransaction()
+      try {
+        queries.map { DbBridge.query(db, it, emptyList()) }
+      } finally {
+        db.endTransaction()
+      }
+    }
+
+    // ---------------- restore ----------------
+
+    /**
+     * Replaces everything with a backup made by schema [version]. Makes a safety copy first. If anything
+     * is wrong with the backup it throws and nothing has changed.
+     */
+    AsyncFunction("restoreBackup") { version: Double, statements: List<Map<String, Any?>> ->
+      RestoreRunner.restore(
+        context, version.toInt(),
+        statements.map { s -> Restore.Statement(s["sql"] as String, (s["args"] as? List<*> ?: emptyList<Any?>()).map { whole(it) }) },
+      )
+      true
+    }
+
+    /** When the last restore was done, while it can still be undone. */
+    Function("lastRestoreAt") { RestoreRunner.lastCopyAt(context)?.toDouble() }
+
+    AsyncFunction("undoRestore") {
+      RestoreRunner.goBack(context)
+      true
+    }
+
     Function("dbPath") { PaisheDb.path(context) }
 
     Function("schemaVersion") { PaisheDb.SCHEMA_VERSION }
@@ -86,57 +129,105 @@ class PaisheNativeModule : Module() {
 
     AsyncFunction("saveAnswer") { id: Double, json: String ->
       val repo = Repo(context)
-      repo.saveAnswer(id.toLong(), Answer.fromJson(JSONObject(json)), System.currentTimeMillis())
-      Notifier.cancelPayment(context, id.toLong())
-      Reminders.reschedule(context)
-      DataBus.changed("saved")
+      val ok = repo.ledger.answers.save(id.toLong(), answerFromJson(JSONObject(json)), System.currentTimeMillis())
+      if (!ok) throw IllegalStateException("This payment was deleted")
+      Pipeline.afterChange(context, "saved")
       true
     }
 
     /** Manual (cash) add: type, amountPaise, merchant, occurredAt + the same answer fields. */
     AsyncFunction("createManual") { json: String ->
       val j = JSONObject(json)
-      val repo = Repo(context)
       val now = System.currentTimeMillis()
       val merchant = if (!j.has("merchant") || j.isNull("merchant")) null else j.getString("merchant").trim().ifEmpty { null }
-      val id = repo.insertManual(
+      val id = Repo(context).ledger.answers.addManual(
         TxType.valueOf(j.getString("type")),
         j.getLong("amountPaise"),
         merchant,
         if (j.has("occurredAt") && !j.isNull("occurredAt")) j.getLong("occurredAt") else now,
+        answerFromJson(j),
         now,
       )
-      repo.saveAnswer(id, Answer.fromJson(j), now)
-      DataBus.changed("saved")
+      Pipeline.afterChange(context, "saved")
       id.toDouble()
     }
 
+    /** A missing name typed in Needs review. */
+    AsyncFunction("setName") { id: Double, name: String ->
+      val ok = Repo(context).ledger.answers.setName(id.toLong(), name.trim())
+      Pipeline.afterChange(context, "saved")
+      ok
+    }
+
     AsyncFunction("deleteTx") { id: Double ->
-      Repo(context).deleteTx(id.toLong())
+      Repo(context).ledger.answers.delete(id.toLong())
       Notifier.cancelPayment(context, id.toLong())
-      Reminders.reschedule(context)
-      DataBus.changed("deleted")
+      Pipeline.afterChange(context, "deleted")
       true
     }
 
     AsyncFunction("settle") { direction: String, friend: String, amountPaise: Double ->
-      val applied = Repo(context).settle(direction, friend, amountPaise.toLong(), null, System.currentTimeMillis())
-      DataBus.changed("owed")
+      val applied = Repo(context).ledger.answers.settle(direction, friend, amountPaise.toLong(), null, System.currentTimeMillis())
+      Pipeline.afterChange(context, "owed")
       applied.toDouble()
     }
 
     AsyncFunction("convertUnrecognized") { id: Double, type: String, amountPaise: Double, merchant: String? ->
-      val txId = Repo(context).convertUnrecognized(
+      val out = Repo(context).ledger.convertUnrecognized(
         id.toLong(),
         TxType.valueOf(type),
         amountPaise.toLong(),
         merchant?.trim()?.ifEmpty { null },
-        System.currentTimeMillis(),
       ) ?: throw IllegalArgumentException("Message not found")
-      DataBus.changed("saved")
-      // an old (imported) message becomes an Imported payment: no popup
-      if (Repo(context).getTx(txId)?.status == "PENDING") Pipeline.showPopup(context, txId)
+      val txId = out.txId!!
+      Pipeline.afterChange(context, "saved")
+      // an old (imported) message becomes an Imported payment, and a possible repeat is asked about: no popup
+      val tx = Repo(context).getTx(txId)
+      if (tx != null && tx.live && !tx.held && tx.status == "PENDING") Pipeline.showPopup(context, txId)
       txId.toDouble()
+    }
+
+    // ---------------- Needs review ----------------
+
+    /** "Same payment?": same=false keeps both. keepId only when the two have details that disagree. */
+    AsyncFunction("decidePair") { a: Double, b: Double, same: Boolean, keepId: Double? ->
+      when (val r = Pipeline.decide(context, a.toLong(), b.toLong(), same, keepId?.toLong())) {
+        is Decided.Joined -> mapOf("result" to "joined", "joinId" to r.joinId.toDouble(), "keepId" to r.keepId.toDouble())
+        is Decided.Conflict -> mapOf("result" to "conflict", "fields" to r.fields)
+        is Decided.Different -> mapOf("result" to "different")
+        Decided.Gone -> mapOf("result" to "gone")
+      }
+    }
+
+    AsyncFunction("undoJoin") { joinId: Double ->
+      val ok = Repo(context).ledger.undoJoin(joinId.toLong())
+      Pipeline.afterChange(context, "review")
+      ok
+    }
+
+    /** An alert joined by its number becomes a payment of its own. */
+    AsyncFunction("separate") { evidenceId: Double ->
+      val id = Repo(context).ledger.separate(evidenceId.toLong())
+      Pipeline.afterChange(context, "review")
+      id?.toDouble()
+    }
+
+    AsyncFunction("resolveFlag") { txId: Double, kind: String, keep: Boolean ->
+      Repo(context).ledger.resolveFlag(txId.toLong(), kind, keep)
+      Pipeline.afterChange(context, "review")
+      true
+    }
+
+    /** The alert log with names, account digits and ref numbers hidden. */
+    AsyncFunction("exportAlertLog") {
+      AlertExport.text(AndroidSqlDb(PaisheDb.get(context)))
+    }
+
+    /** After a restore or anything else that rewrote payments. */
+    AsyncFunction("refresh") {
+      Repo(context).ledger.recompute()
+      Pipeline.afterChange(context, "import")
+      true
     }
 
     // ---------------- SMS history scan (old messages: never popups, notifications or reminders) ----------------
@@ -164,13 +255,13 @@ class PaisheNativeModule : Module() {
       val store = ScanRunner.store(context)
       val path = LocalBackup.make(context, importId.toLong())
       val r = store.commit(importId.toLong(), path)
-      DataBus.changed("import")
+      Pipeline.afterChange(context, "import")
       mapOf("imported" to r.imported.toDouble(), "already" to r.already.toDouble(), "unrecognized" to r.unrecognized.toDouble(), "backupPath" to path)
     }
 
     AsyncFunction("scanUndo") { importId: Double ->
       val r = ScanRunner.store(context).undo(importId.toLong())
-      DataBus.changed("import")
+      Pipeline.afterChange(context, "import")
       mapOf("removed" to r.removed.toDouble(), "kept" to r.kept.toDouble(), "unrecognizedRemoved" to r.unrecognizedRemoved.toDouble())
     }
 
@@ -178,7 +269,7 @@ class PaisheNativeModule : Module() {
 
     AsyncFunction("nameRule") { nameKey: String, kind: String, categoryId: Double?, skip: Boolean ->
       val n = ScanRunner.store(context).applyNameRule(nameKey, kind, categoryId?.toLong(), skip)
-      DataBus.changed("saved")
+      Pipeline.afterChange(context, "saved")
       n.toDouble()
     }
 
@@ -210,8 +301,7 @@ class PaisheNativeModule : Module() {
 
     AsyncFunction("fixFormat") { formatKey: String, action: String, type: String?, amountIndex: Double? ->
       val n = ScanRunner.store(context).fixFormat(formatKey, action, type?.let { TxType.valueOf(it) }, amountIndex?.toInt())
-      DataBus.changed("saved")
-      Reminders.reschedule(context)
+      Pipeline.afterChange(context, "saved")
       n.toDouble()
     }
 
@@ -220,8 +310,14 @@ class PaisheNativeModule : Module() {
     /** Test tools: runs the exact same native pipeline as a real SMS / notification. */
     AsyncFunction("simulate") { text: String, kind: String, sender: String, skipRepeatCheck: Boolean ->
       val source = if (kind == "NOTIFICATION") Sources.NOTIFICATION else Sources.SMS
-      val outcome = Pipeline.process(context, text, sender, source, System.currentTimeMillis(), skipRepeatCheck)
-      mapOf("kind" to outcome.kind, "txId" to outcome.txId?.toDouble(), "message" to outcome.describe())
+      val now = System.currentTimeMillis()
+      // "treat as new": a fresh time stamp makes it a new alert, otherwise it is the same one again
+      val alert = Alert(
+        source, sender, text, receivedAt = now, sentAt = if (skipRepeatCheck) now else 0L,
+        postKey = if (source == Sources.NOTIFICATION) "simulate-${if (skipRepeatCheck) now else 0L}" else null,
+      )
+      val outcome = Pipeline.process(context, alert)
+      mapOf("kind" to outcome.kind, "txId" to outcome.txId?.toDouble(), "message" to outcome.message)
     }
 
     AsyncFunction("showPopup") { id: Double ->
@@ -234,6 +330,28 @@ class PaisheNativeModule : Module() {
       true
     }
 
+    // ---------------- privacy ----------------
+
+    /** Clipboard text marked sensitive: Android 13+ doesn't show it in its preview, and keyboards shouldn't keep it. */
+    AsyncFunction("copySensitive") { text: String ->
+      val cm = context.getSystemService(ClipboardManager::class.java) ?: throw IllegalStateException("No clipboard")
+      val clip = ClipData.newPlainText("Paishe", text)
+      clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+      cm.setPrimaryClip(clip)
+      true
+    }
+
+    /** Hides the app's picture in the recent-apps list while the lock is on. His own screenshots still work (Android 13+). */
+    AsyncFunction("hideInRecents") { hide: Boolean ->
+      val activity = appContext.currentActivity
+      activity?.runOnUiThread {
+        if (Build.VERSION.SDK_INT >= 33) activity.setRecentsScreenshotEnabled(!hide)
+        else if (hide) activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+      }
+      activity != null
+    }
+
     // ---------------- permissions / setup ----------------
 
     Function("getStatus") {
@@ -243,6 +361,8 @@ class PaisheNativeModule : Module() {
         "sms" to (ctx.checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED),
         "readSms" to (ctx.checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED),
         "notificationAccess" to isListenerEnabled(ctx),
+        // access can be on while Android has dropped the listener
+        "listenerConnected" to PaisheNotificationListener.connected,
         "overlay" to Settings.canDrawOverlays(ctx),
         "postNotifications" to (
           Build.VERSION.SDK_INT < 33 ||
@@ -278,6 +398,7 @@ class PaisheNativeModule : Module() {
           Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName),
           Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri),
         )
+        "security" -> listOf(Intent(Settings.ACTION_SECURITY_SETTINGS))
         "battery" -> listOf(
           Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkgUri),
           Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
@@ -330,7 +451,15 @@ class PaisheNativeModule : Module() {
     "earned" to p.earned.toDouble(),
     "refunds" to p.refunds.toDouble(),
     "leftOut" to p.leftOut.toDouble(),
+    "toReview" to p.toReview.toDouble(),
   )
+
+  /** Numbers from JS arrive as doubles; whole ones are stored as whole numbers. */
+  private fun whole(v: Any?): Any? = when (v) {
+    is Double -> if (v % 1.0 == 0.0 && kotlin.math.abs(v) < 9.0e15) v.toLong() else v
+    is Int -> v.toLong()
+    else -> v
+  }
 
   private fun isListenerEnabled(ctx: Context): Boolean {
     val flat = Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners") ?: return false

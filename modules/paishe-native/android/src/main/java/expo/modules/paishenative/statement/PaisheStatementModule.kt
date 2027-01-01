@@ -5,7 +5,7 @@ import android.net.Uri
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.paishenative.core.AndroidSqlDb
-import expo.modules.paishenative.core.DataBus
+import expo.modules.paishenative.core.Pipeline
 import expo.modules.paishenative.core.PaisheDb
 import expo.modules.paishenative.scan.LocalBackup
 import expo.modules.paishenative.statement.StatementFiles.ReadResult
@@ -34,6 +34,10 @@ class PaisheStatementModule : Module() {
 
     OnCreate {
       ShareInbox.listener = { sendEvent("onStatementShared", mapOf<String, Any?>()) }
+      try {
+        StatementFiles.clearOld(context)
+      } catch (_: Throwable) {
+      }
     }
 
     OnDestroy {
@@ -84,22 +88,22 @@ class PaisheStatementModule : Module() {
     }
 
     /**
-     * Saves what the preview showed. [addPossible] = line numbers of possible duplicates he chose to add.
+     * Saves what the preview showed. Possible duplicates go to Needs review.
      * Makes the local backup first. Never shows popups, notifications or reminders.
      */
-    AsyncFunction("importNow") { addPossible: List<Double> ->
+    AsyncFunction("importNow") {
       val read = StatementSession.read ?: throw IllegalStateException("Open a statement first")
       val backup = LocalBackup.make(context, 0)
-      val r = store().commit(read, addPossible.map { it.toInt() }.toSet(), backup)
+      val r = store().commit(read, backup)
       StatementSession.clear()
       StatementFiles.clear(context)
-      DataBus.changed("import")
+      Pipeline.afterChange(context, "import")
       mapOf(
         "importId" to r.importId.toDouble(),
         "added" to r.added,
         "filled" to r.filled,
         "already" to r.already,
-        "possibleAdded" to r.possibleAdded,
+        "toReview" to r.toReview,
         "backupPath" to backup,
       )
     }
@@ -107,7 +111,7 @@ class PaisheStatementModule : Module() {
     /** Removes what that import added (keeps payments edited by hand) and puts back details it filled in. */
     AsyncFunction("undo") { importId: Double ->
       val r = store().undo(importId.toLong())
-      DataBus.changed("import")
+      Pipeline.afterChange(context, "import")
       mapOf("removed" to r.removed, "kept" to r.kept, "restored" to r.restored)
     }
 

@@ -22,7 +22,7 @@ PKG = 'com.paishe.app'
 W, H = 720, 1560  # 360 x 780 dp at density 320: the same dp size as his S23
 ROUTES = ['', 'transactions', 'reports', 'settings', 'pending', 'tx/1', 'tx/new', 'insights', 'owed',
           'categories', 'own-names', 'watched-apps', 'unrecognized', 'ai-copy', 'ai-paste', 'backup',
-          'setup', 'history-scan', 'statement-import', 'name-categories']
+          'setup', 'history-scan', 'statement-import', 'name-categories', 'review', 'alert-log']
 os.makedirs(OUT, exist_ok=True)
 
 
@@ -528,8 +528,8 @@ for r in ROUTES:
     note('empty', r or 'home', 'ok' if alive() and texts(dump()) else 'BLANK OR CRASHED')
 
 sh('input keyevent KEYCODE_HOME')
-sms('5556', 'Dear UPI user A/C X6337 debited by 45.00 on date 21Dec26 trf to HungerBox Refno 051484319274 If not u? call-1800111109 for other services-18001234-SBI.')
-sms('5557', 'ICICI Bank Acct XX497 debited for Rs 1,25,000.50 on 20-Dec-26; SHRI MAHALAXMI SUPER MARKET AND GENERAL STORES PRIVATE LIMITED credited. UPI:493299602039. Call 18002662 for dispute. SMS BLOCK 497 to 9215676766.')
+sms('5556', 'Dear UPI user A/C X1111 debited by 45.00 on date 21Dec26 trf to SnackBox Refno 000111222274 If not u? call-1800111109 for other services-18001234-SBI.')
+sms('5557', 'ICICI Bank Acct XX222 debited for Rs 1,25,000.50 on 20-Dec-26; SHRI MAHALAXMI SUPER MARKET AND GENERAL STORES PRIVATE LIMITED credited. UPI:999000111039. Call 18002662 for dispute. SMS BLOCK 222 to 9215676766.')
 time.sleep(3)
 
 if OLD:
@@ -541,9 +541,9 @@ if OLD:
     goto('transactions')
     png('after-upgrade')
     seen = texts(dump())
-    kept = any('HungerBox' in t for t in seen) and any('Food' in t for t in seen) and any('MAHALAXMI' in t for t in seen)
+    kept = any('SnackBox' in t for t in seen) and any('Food' in t for t in seen) and any('MAHALAXMI' in t for t in seen)
     note('upgrade', 'old payments and answers still there', 'ok' if alive() and kept else f'LOST: {seen[:30]}')
-    sms('5556', 'Dear UPI user A/C X6337 debited by 12.00 on date 22Dec26 trf to ChaiPoint Refno 051484319999 If not u? call-1800111109 for other services-18001234-SBI.')
+    sms('5556', 'Dear UPI user A/C X1111 debited by 12.00 on date 22Dec26 trf to ChaiPoint Refno 000111222999 If not u? call-1800111109 for other services-18001234-SBI.')
     goto('transactions')
     note('upgrade', 'new SMS is still caught after the update', 'ok' if any('ChaiPoint' in t for t in texts(dump())) else 'NOT CAUGHT')
 

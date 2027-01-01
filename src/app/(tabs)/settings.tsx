@@ -37,6 +37,7 @@ export default function SettingsScreen() {
     const ok = await authenticate(turnOn ? 'Confirm to turn on the lock' : 'Confirm to turn off the lock');
     if (!ok) return;
     await setSetting('lock_enabled', turnOn ? '1' : '0');
+    await PaisheNative.hideInRecents(turnOn);
     reload();
   }
 
@@ -47,6 +48,8 @@ export default function SettingsScreen() {
         <ListRow title="Setup checklist" subtitle="Permissions Paishe needs" onPress={() => router.push('/setup')} />
         <ListRow title="Watched apps" subtitle="Which UPI apps' alerts to read" onPress={() => router.push('/watched-apps')} />
         <ListRow title="My own names" subtitle="To spot transfers to your own accounts" onPress={() => router.push('/own-names')} />
+        <ListRow title="Needs review" subtitle="Possible repeats, unclear messages, missing names, and payments that were joined" onPress={() => router.push('/review')} />
+        <ListRow title="Alert log" subtitle="Every alert Paishe got, what it did with it, and why" onPress={() => router.push('/alert-log')} />
         <ListRow title="Pending payments" onPress={() => router.push('/pending')} />
         <ListRow title="Unrecognized messages" onPress={() => router.push('/unrecognized')} />
         <ListRow title="Scan old messages" subtitle="Add past payments from your SMS inbox, with preview and undo" onPress={() => router.push('/history-scan')} />

@@ -1,14 +1,16 @@
 import { router } from 'expo-router';
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { TxList } from '../../components/TxList';
 import { Btn, Chip, Chips, Field, Row, T } from '../../components/ui';
+import { UnderReview } from '../../components/UnderReview';
 import { categories, listTransactions, TxFilter, TxType } from '../../lib/db';
 import { endOfDay, monthRange, parseYmd } from '../../lib/dates';
 import { formatMoney } from '../../lib/money';
 import { Fonts, useTheme } from '../../lib/theme';
+import { sumTotals } from '../../lib/totals';
 import { useData } from '../../lib/useData';
 
 type RangeKey = 'month' | 'last' | 'all' | 'custom';
@@ -25,7 +27,8 @@ export default function Transactions() {
   const [needWant, setNeedWant] = useState<'NEED' | 'WANT' | null>(null);
   const [pendingOnly, setPendingOnly] = useState(false);
 
-  const filter: TxFilter = useMemo(() => {
+  // Worked out each time the list loads, not once: "This month" must move on when the month does.
+  function filter(): TxFilter {
     let f: number | null = null;
     let t: number | null = null;
     if (range === 'month') ({ from: f, to: t } = monthRange());
@@ -38,14 +41,14 @@ export default function Transactions() {
       const tt = parseYmd(to);
       t = tt != null ? endOfDay(new Date(tt)) : null;
     }
-    return { from: f, to: t, type, categoryId, needWant, pendingOnly, limit: 2000 };
-  }, [range, from, to, type, categoryId, needWant, pendingOnly]);
+    return { from: f, to: t, type, categoryId, needWant, pendingOnly };
+  }
 
-  const { data } = useData(() => listTransactions(filter), [filter]);
+  const { data } = useData(() => listTransactions(filter()), [range, from, to, type, categoryId, needWant, pendingOnly]);
   const { data: cats } = useData(async () => [...(await categories('CATEGORY')), ...(await categories('SOURCE'))]);
 
   const active = [range !== 'month', type, categoryId, needWant, pendingOnly].filter(Boolean).length;
-  const sum = (data ?? []).reduce((s, t) => s + (t.type === 'DEBIT' ? -t.amount_paise : t.amount_paise), 0);
+  const sum = sumTotals(data ?? []);
 
   const header = (
     <View style={{ padding: 14, paddingBottom: 10, backgroundColor: c.bg }}>
@@ -53,7 +56,7 @@ export default function Transactions() {
         <View style={{ flex: 1 }}>
           <T bold size={20} numberOfLines={1}>Transactions</T>
           <T sub size={12.5} numberOfLines={1}>
-            {(data ?? []).length} payments · net {formatMoney(sum)}
+            {sum.count} payments · kept {formatMoney(sum.kept)}
           </T>
         </View>
         <Btn title={open ? 'Hide' : `Filters${active ? ` (${active})` : ''}`} small onPress={() => setOpen(!open)} style={{ minHeight: 44 }} />
@@ -65,6 +68,12 @@ export default function Transactions() {
           <Text style={{ color: c.onAccent, fontSize: 26, lineHeight: 30, fontFamily: Fonts.regular }}>+</Text>
         </Pressable>
       </Row>
+      <T sub size={12.5} style={{ marginTop: 4 }}>
+        Spent {formatMoney(sum.spent)} · Earned {formatMoney(sum.earned)}
+        {sum.refunds ? ` · Refunds ${formatMoney(sum.refunds)}` : ''}
+        {sum.leftOutCount ? ` · ${sum.leftOutCount} left out (self transfer, reversed)` : ''}
+      </T>
+      <UnderReview totals={sum} />
       {open ? (
         <View style={{ marginTop: 8 }}>
           <T sub size={13}>Dates</T>

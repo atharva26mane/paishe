@@ -49,6 +49,8 @@ function AppStack() {
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="setup" options={{ title: 'Setup checklist' }} />
           <Stack.Screen name="test-tools" options={{ title: 'Test tools' }} />
+          <Stack.Screen name="review" options={{ title: 'Needs review' }} />
+          <Stack.Screen name="alert-log" options={{ title: 'Alert log' }} />
           <Stack.Screen name="pending" options={{ title: 'Pending' }} />
           <Stack.Screen name="tx/[id]" options={{ title: 'Payment entry' }} />
           <Stack.Screen name="watched-apps" options={{ title: 'Watched apps' }} />

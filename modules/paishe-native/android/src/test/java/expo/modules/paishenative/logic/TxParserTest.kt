@@ -8,7 +8,7 @@ import org.junit.Test
 
 /**
  * Realistic sample messages. All names are masked (XXXX) and all account / ref numbers are fake.
- * SBI and ICICI are tested most (the user's banks), modelled on his real message formats.
+ * SBI and ICICI are tested most (the user's banks), modelled on the banks' message formats.
  */
 class TxParserTest {
 
@@ -40,95 +40,95 @@ class TxParserTest {
   private val cases = listOf(
     // ---------------- SBI (his bank) ----------------
     sms("SBI UPI debit (real format)",
-      "Dear UPI user A/C X6337 debited by 45.00 on date 21Dec26 trf to HungerBox Refno 051484319274 If not u? call-1800111109 for other services-18001234-SBI.",
-      debit("45.00", "HungerBox", "6337", "051484319274")),
+      "Dear UPI user A/C X1111 debited by 45.00 on date 21Dec26 trf to SnackBox Refno 000111222274 If not u? call-1800111109 for other services-18001234-SBI.",
+      debit("45.00", "SnackBox", "1111", "000111222274")),
     sms("SBI UPI debit to person",
-      "Dear UPI user A/C X6337 debited by 1,200.00 on date 19Dec26 trf to XXXX XXXX Refno 051484319280 If not u? call-1800111109 for other services-18001234-SBI.",
-      debit("1200.00", "XXXX XXXX", "6337", "051484319280")),
+      "Dear UPI user A/C X1111 debited by 1,200.00 on date 19Dec26 trf to XXXX XXXX Refno 000111222280 If not u? call-1800111109 for other services-18001234-SBI.",
+      debit("1200.00", "XXXX XXXX", "1111", "000111222280")),
     sms("SBI UPI debit whole rupees",
-      "Dear UPI user A/C X6337 debited by 60 on date 20Dec26 trf to XXXX Tea Stall Refno 051484319281 If not u? call-1800111109 for other services-18001234-SBI.",
-      debit("60.00", "XXXX Tea Stall", "6337", "051484319281")),
+      "Dear UPI user A/C X1111 debited by 60 on date 20Dec26 trf to XXXX Tea Stall Refno 000111222281 If not u? call-1800111109 for other services-18001234-SBI.",
+      debit("60.00", "XXXX Tea Stall", "1111", "000111222281")),
     sms("SBI UPI credit same style",
-      "Dear UPI user A/C X6337 credited by 250.00 on date 20Dec26 trf from XXXX XXXX Refno 435612345679 If not u? call-1800111109 for other services-18001234-SBI.",
-      credit("250.00", "XXXX XXXX", "6337", "435612345679")),
+      "Dear UPI user A/C X1111 credited by 250.00 on date 20Dec26 trf from XXXX XXXX Refno 888000111679 If not u? call-1800111109 for other services-18001234-SBI.",
+      credit("250.00", "XXXX XXXX", "1111", "888000111679")),
     sms("SBI UPI credit (Rs, no name)",
-      "Dear SBI UPI User, ur A/cX6337 credited by Rs500 on 21Dec26 by  (Ref no 435612345678)",
-      credit("500.00", null, "6337", "435612345678")),
+      "Dear SBI UPI User, ur A/cX1111 credited by Rs500 on 21Dec26 by  (Ref no 888000111678)",
+      credit("500.00", null, "1111", "888000111678")),
     sms("SBI ATM withdrawal",
-      "Dear Customer, Rs.2000 withdrawn at ATM SBI0012345 from A/cX6337 on 21Dec26 Transaction Number 1234. Avl Bal Rs.10450.50. If not done by you, call 1800111109 -SBI",
-      debit("2000.00", "ATM cash", "6337", null, Roles.CASH)),
+      "Dear Customer, Rs.2000 withdrawn at ATM SBI0012345 from A/cX1111 on 21Dec26 Transaction Number 1234. Avl Bal Rs.10450.50. If not done by you, call 1800111109 -SBI",
+      debit("2000.00", "ATM cash", "1111", null, Roles.CASH)),
     sms("SBI NEFT salary credit",
-      "Dear Customer, Your A/C XXXXX6337 has a credit by NEFT of Rs 30,000.00 on 01/12/26 by ACME TECHNOLOGIES PVT LTD. Avl Bal Rs 45,210.75 -SBI",
-      credit("30000.00", "ACME TECHNOLOGIES PVT LTD", "6337")),
+      "Dear Customer, Your A/C XXXXX1111 has a credit by NEFT of Rs 30,000.00 on 01/12/26 by ACME TECHNOLOGIES PVT LTD. Avl Bal Rs 45,210.75 -SBI",
+      credit("30000.00", "ACME TECHNOLOGIES PVT LTD", "1111")),
     sms("SBI debit by transfer",
-      "Dear Customer, Your A/C XXXXX6337 has a debit by transfer of Rs 1,250.00 on 15Dec26. Avl Bal Rs 12,000.00 -SBI",
-      debit("1250.00", null, "6337")),
+      "Dear Customer, Your A/C XXXXX1111 has a debit by transfer of Rs 1,250.00 on 15Dec26. Avl Bal Rs 12,000.00 -SBI",
+      debit("1250.00", null, "1111")),
     sms("SBI refund of failed txn",
-      "Dear UPI user A/C X6337 credited by 45.00 on date 21Dec26 as refund of failed txn Refno 051484319274 -SBI",
-      refund("45.00", null, "6337", "051484319274", checkMerchant = false)),
+      "Dear UPI user A/C X1111 credited by 45.00 on date 21Dec26 as refund of failed txn Refno 000111222274 -SBI",
+      refund("45.00", null, "1111", "000111222274", checkMerchant = false)),
     sms("SBI reversal",
-      "Dear Customer, Rs.300.00 reversed to your A/C X6337 on 20Dec26 for failed UPI txn Ref 493299602040 -SBI",
-      refund("300.00", null, "6337", "493299602040", checkMerchant = false)),
+      "Dear Customer, Rs.300.00 reversed to your A/C X1111 on 20Dec26 for failed UPI txn Ref 999000111040 -SBI",
+      refund("300.00", null, "1111", "999000111040", checkMerchant = false)),
     sms("SBI OTP", "OTP for online purchase of Rs. 1,499.00 at AMAZON thru State Bank Debit Card ending 1234 is 456789. Do not share this with anyone.", IGNORE),
     sms("SBI OTP short", "456789 is your OTP for SBI UPI registration. Do not share it with anyone -SBI", IGNORE),
-    sms("SBI will be debited", "Dear Customer, Rs 499.00 will be debited from your A/C X6337 on 25Dec26 towards NETFLIX mandate. -SBI", IGNORE),
-    sms("SBI will be debited UPI style", "Dear UPI user A/C X6337 will be debited by 149.00 on date 24Dec26 for autopay to SPOTIFY. -SBI", IGNORE),
-    sms("SBI failed", "Dear UPI user, your transaction of Rs 45.00 to HungerBox on 21Dec26 has failed. Ref 051484319275. Amount if debited will be credited back -SBI", IGNORE),
+    sms("SBI will be debited", "Dear Customer, Rs 499.00 will be debited from your A/C X1111 on 25Dec26 towards NETFLIX mandate. -SBI", IGNORE),
+    sms("SBI will be debited UPI style", "Dear UPI user A/C X1111 will be debited by 149.00 on date 24Dec26 for autopay to SPOTIFY. -SBI", IGNORE),
+    sms("SBI failed", "Dear UPI user, your transaction of Rs 45.00 to SnackBox on 21Dec26 has failed. Ref 000111222275. Amount if debited will be credited back -SBI", IGNORE),
     sms("SBI request", "XXXX XXXX has requested Rs.200.00 from you on UPI. Ignore if you don't know the sender -SBI", IGNORE),
-    sms("SBI balance only", "Dear Customer, the available balance in your A/C X6337 is Rs 12,450.00 as on 21Dec26 -SBI", IGNORE),
+    sms("SBI balance only", "Dear Customer, the available balance in your A/C X1111 is Rs 12,450.00 as on 21Dec26 -SBI", IGNORE),
     sms("SBI loan promo", "Get pre-approved personal loan up to Rs 5,00,000 on YONO SBI. Apply now T&C", IGNORE),
-    sms("SBI no-currency unknown verb -> unrecognized", "Dear UPI user A/C X6337 adjusted by 45.00 on date 21Dec26 Refno 051484319276 -SBI", UNRECOGNIZED),
+    sms("SBI no-currency unknown verb -> unrecognized", "Dear UPI user A/C X1111 adjusted by 45.00 on date 21Dec26 Refno 000111222276 -SBI", UNRECOGNIZED),
 
     // ---------------- ICICI (his bank) ----------------
     sms("ICICI UPI debit (real format)",
-      "ICICI Bank Acct XX497 debited for Rs 500.00 on 20-Dec-26; XXXX XXXX credited. UPI:493299602039. Call 18002662 for dispute. SMS BLOCK 497 to 9215676766.",
-      debit("500.00", "XXXX XXXX", "497", "493299602039")),
+      "ICICI Bank Acct XX222 debited for Rs 500.00 on 20-Dec-26; XXXX XXXX credited. UPI:999000111039. Call 18002662 for dispute. SMS BLOCK 222 to 9215676766.",
+      debit("500.00", "XXXX XXXX", "222", "999000111039")),
     sms("ICICI UPI debit merchant",
-      "ICICI Bank Acct XX497 debited for Rs 120.00 on 21-Dec-26; Swiggy credited. UPI:493299602041. Call 18002662 for dispute. SMS BLOCK 497 to 9215676766.",
-      debit("120.00", "Swiggy", "497", "493299602041")),
+      "ICICI Bank Acct XX222 debited for Rs 120.00 on 21-Dec-26; Swiggy credited. UPI:999000111041. Call 18002662 for dispute. SMS BLOCK 222 to 9215676766.",
+      debit("120.00", "Swiggy", "222", "999000111041")),
     sms("ICICI UPI debit Indian commas",
-      "ICICI Bank Acct XX497 debited for Rs 1,00,000.00 on 21-Dec-26; XXXX XXXX credited. UPI:493299602050. Call 18002662 for dispute. SMS BLOCK 497 to 9215676766.",
-      debit("100000.00", "XXXX XXXX", "497", "493299602050")),
+      "ICICI Bank Acct XX222 debited for Rs 1,00,000.00 on 21-Dec-26; XXXX XXXX credited. UPI:999000111050. Call 18002662 for dispute. SMS BLOCK 222 to 9215676766.",
+      debit("100000.00", "XXXX XXXX", "222", "999000111050")),
     sms("ICICI UPI credit",
-      "Dear Customer, Acct XX497 is credited with Rs 750.00 on 20-Dec-26 from XXXX XXXX. UPI:493299602042-ICICI Bank.",
-      credit("750.00", "XXXX XXXX", "497", "493299602042")),
+      "Dear Customer, Acct XX222 is credited with Rs 750.00 on 20-Dec-26 from XXXX XXXX. UPI:999000111042-ICICI Bank.",
+      credit("750.00", "XXXX XXXX", "222", "999000111042")),
     sms("ICICI card spend",
       "INR 1,299.00 spent using ICICI Bank Card XX1234 on 19-Dec-26 on AMAZON PAY IN. Avl Limit: INR 48,701.00. If not you, call 1800 2662/SMS BLOCK 1234 to 9215676766",
       debit("1299.00", "AMAZON PAY IN", "1234")),
     sms("ICICI salary NEFT",
-      "ICICI Bank Account XX497 credited:Rs. 32,500.00 on 01-Dec-26. Info NEFT-HDFCN52026120112345-ACME TECHNOLOGIES PVT LTD. Available Balance is Rs. 40,210.00.",
-      credit("32500.00", "ACME TECHNOLOGIES PVT LTD", "497")),
+      "ICICI Bank Account XX222 credited:Rs. 32,500.00 on 01-Dec-26. Info NEFT-HDFCN52026120112345-ACME TECHNOLOGIES PVT LTD. Available Balance is Rs. 40,210.00.",
+      credit("32500.00", "ACME TECHNOLOGIES PVT LTD", "222")),
     sms("ICICI IMPS credit",
-      "Dear Customer, your ICICI Bank Account XX497 has been credited with INR 2,000.00 on 21-Dec-26. Info:IMPS/P2A/435699887766/XXXX XXXX. Available Balance is INR 11,210.00.",
-      credit("2000.00", "XXXX XXXX", "497", "435699887766")),
+      "Dear Customer, your ICICI Bank Account XX222 has been credited with INR 2,000.00 on 21-Dec-26. Info:IMPS/P2A/888000222766/XXXX XXXX. Available Balance is INR 11,210.00.",
+      credit("2000.00", "XXXX XXXX", "222", "888000222766")),
     sms("ICICI reversal",
-      "Dear Customer, Acct XX497 is credited with Rs 500.00 on 21-Dec-26 as reversal of transaction with UPI:493299602039.-ICICI Bank.",
-      refund("500.00", null, "497", "493299602039", checkMerchant = false)),
-    sms("ICICI ATM", "ICICI Bank Acct XX497 debited with INR 3,000.00 on 18-Dec-26 at ATM. Avl Bal INR 9,210.00. Call 18002662 if not done by you.",
-      debit("3000.00", "ATM cash", "497", null, Roles.CASH)),
+      "Dear Customer, Acct XX222 is credited with Rs 500.00 on 21-Dec-26 as reversal of transaction with UPI:999000111039.-ICICI Bank.",
+      refund("500.00", null, "222", "999000111039", checkMerchant = false)),
+    sms("ICICI ATM", "ICICI Bank Acct XX222 debited with INR 3,000.00 on 18-Dec-26 at ATM. Avl Bal INR 9,210.00. Call 18002662 if not done by you.",
+      debit("3000.00", "ATM cash", "222", null, Roles.CASH)),
     sms("ICICI card bill paid (credit on card)",
       "Dear Customer, Payment of INR 4,560.00 has been received on your ICICI Bank Credit Card Account XX1234 on 02-Jan-27. Thank you.",
       credit("4560.00", null, "1234", checkMerchant = false)),
-    sms("ICICI cashback", "Cashback of Rs 50.00 has been credited to your ICICI Bank Acct XX497 on 20-Dec-26.",
-      credit("50.00", null, "497", null, Roles.CASHBACK, checkMerchant = false)),
+    sms("ICICI cashback", "Cashback of Rs 50.00 has been credited to your ICICI Bank Acct XX222 on 20-Dec-26.",
+      credit("50.00", null, "222", null, Roles.CASHBACK, checkMerchant = false)),
     sms("ICICI OTP", "123456 is the OTP for transaction of INR 500.00 on your ICICI Bank Card XX1234 at AMAZON. OTP valid for 10 mins. Do not share OTP with anyone.", IGNORE),
-    sms("ICICI will be debited", "Dear Customer, Rs 199.00 will be debited from ICICI Bank Acct XX497 on 24-Dec-26 towards SPOTIFY mandate. To cancel, visit iMobile.", IGNORE),
-    sms("ICICI will be debited (real style)", "ICICI Bank Acct XX497 will be debited for Rs 299.00 on 25-Dec-26 towards JIOHOTSTAR. Call 18002662 for dispute.", IGNORE),
+    sms("ICICI will be debited", "Dear Customer, Rs 199.00 will be debited from ICICI Bank Acct XX222 on 24-Dec-26 towards SPOTIFY mandate. To cancel, visit iMobile.", IGNORE),
+    sms("ICICI will be debited (real style)", "ICICI Bank Acct XX222 will be debited for Rs 299.00 on 25-Dec-26 towards JIOHOTSTAR. Call 18002662 for dispute.", IGNORE),
     sms("ICICI card bill due", "ICICI Bank Credit Card XX1234 statement: Total amount due INR 4,560.00, Min amount due INR 230.00. Due date 05-Jan-27.", IGNORE),
-    sms("ICICI failed", "Dear Customer, transaction of Rs 250.00 from Acct XX497 to XXXX XXXX on 20-Dec-26 has failed. UPI:493299602043. -ICICI Bank", IGNORE),
+    sms("ICICI failed", "Dear Customer, transaction of Rs 250.00 from Acct XX222 to XXXX XXXX on 20-Dec-26 has failed. UPI:999000111043. -ICICI Bank", IGNORE),
     sms("ICICI limit promo", "Your ICICI Bank Credit Card XX1234 limit has been increased to INR 1,00,000. Enjoy more shopping!", IGNORE),
     sms("ICICI request", "XXXX XXXX has requested money of Rs 300.00 from you via UPI. Pay in iMobile.", IGNORE),
     sms("ICICI debit, payee is the credited one (phone not amount)",
-      "ICICI Bank Acct XX497 debited for Rs 45.00 on 21-Dec-26; HUNGERBOX credited. UPI:493299602044. Call 18002662 for dispute. SMS BLOCK 497 to 9215676766.",
-      debit("45.00", "HUNGERBOX", "497", "493299602044")),
+      "ICICI Bank Acct XX222 debited for Rs 45.00 on 21-Dec-26; SNACKBOX credited. UPI:999000111044. Call 18002662 for dispute. SMS BLOCK 222 to 9215676766.",
+      debit("45.00", "SNACKBOX", "222", "999000111044")),
 
     // ---------------- HDFC ----------------
     sms("HDFC UPI sent",
-      "Sent Rs.250.00 From HDFC Bank A/C *1234 To XXXX XXXX On 20/12/26 Ref 435612345680 Not You? Call 18002586161/SMS BLOCK UPI to 7308080808",
-      debit("250.00", "XXXX XXXX", "1234", "435612345680")),
+      "Sent Rs.250.00 From HDFC Bank A/C *1234 To XXXX XXXX On 20/12/26 Ref 888000111680 Not You? Call 18002586161/SMS BLOCK UPI to 7308080808",
+      debit("250.00", "XXXX XXXX", "1234", "888000111680")),
     sms("HDFC money received",
-      "Money Received - INR 1,000.00 in your HDFC Bank A/c xx1234 on 20-12-26 by A/c linked to VPA xxxx@okaxis (UPI Ref No 435612345681).",
-      credit("1000.00", "xxxx@okaxis", "1234", "435612345681")),
+      "Money Received - INR 1,000.00 in your HDFC Bank A/c xx1234 on 20-12-26 by A/c linked to VPA xxxx@okaxis (UPI Ref No 888000111681).",
+      credit("1000.00", "xxxx@okaxis", "1234", "888000111681")),
     sms("HDFC card spend",
       "Spent Rs.649 On HDFC Bank Card 5678 At ZOMATO On 2026-12-20:21:10:05 Not You? To Block+Reissue Call 18002586161/SMS BLOCK CC 5678 to 7308080808",
       debit("649.00", "ZOMATO", "5678")),
@@ -143,11 +143,11 @@ class TxParserTest {
 
     // ---------------- Axis ----------------
     sms("Axis UPI debit",
-      "INR 300.00 debited A/c no. XX8899 20-12-26 14:22:11 UPI/P2M/435612345682/RAPIDO Not you? SMS BLOCKUPI Cust ID to 919951860002 Axis Bank",
-      debit("300.00", "RAPIDO", "8899", "435612345682")),
+      "INR 300.00 debited A/c no. XX8899 20-12-26 14:22:11 UPI/P2M/888000111682/RAPIDO Not you? SMS BLOCKUPI Cust ID to 919951860002 Axis Bank",
+      debit("300.00", "RAPIDO", "8899", "888000111682")),
     sms("Axis UPI credit",
-      "INR 1,500.00 credited A/c no. XX8899 20-12-26 10:05:33 UPI/P2A/435612345683/XXXX XXXX - Axis Bank",
-      credit("1500.00", "XXXX XXXX", "8899", "435612345683")),
+      "INR 1,500.00 credited A/c no. XX8899 20-12-26 10:05:33 UPI/P2A/888000111683/XXXX XXXX - Axis Bank",
+      credit("1500.00", "XXXX XXXX", "8899", "888000111683")),
     sms("Axis card spend",
       "Spent INR 799 Axis Bank Card no. XX4321 19-12-26 18:30:15 IST BOOKMYSHOW Avl Limit: INR 62,201.00 Not you? SMS BLOCK 4321 to 919951860002",
       debit("799.00", null, "4321", checkMerchant = false)),
@@ -156,45 +156,45 @@ class TxParserTest {
       debit("1250.50", "DMART", "8899")),
 
     // ---------------- Kotak ----------------
-    sms("Kotak sent", "Sent Rs.150.00 from Kotak Bank AC X5566 to xxxx@ybl on 21-12-26.UPI Ref 435612345684. Not you, https://kotak.com/KBANKT/Fraud",
-      debit("150.00", "xxxx@ybl", "5566", "435612345684")),
-    sms("Kotak received", "Received Rs.2000.00 in your Kotak Bank AC X5566 from xxxx@okicici on 20-12-26.UPI Ref:435612345685.",
-      credit("2000.00", "xxxx@okicici", "5566", "435612345685")),
+    sms("Kotak sent", "Sent Rs.150.00 from Kotak Bank AC X5566 to xxxx@ybl on 21-12-26.UPI Ref 888000111684. Not you, https://kotak.com/KBANKT/Fraud",
+      debit("150.00", "xxxx@ybl", "5566", "888000111684")),
+    sms("Kotak received", "Received Rs.2000.00 in your Kotak Bank AC X5566 from xxxx@okicici on 20-12-26.UPI Ref:888000111685.",
+      credit("2000.00", "xxxx@okicici", "5566", "888000111685")),
 
     // ---------------- PNB ----------------
-    sms("PNB debit", "Ac XXXXXXXX7788 debited INR 1,200.00 on 20-12-26 18:12:10 thru UPI:435612345686. Bal INR 8,450.00 CR. Not you? Call 18001802222-PNB",
-      debit("1200.00", null, "7788", "435612345686", checkMerchant = false)),
+    sms("PNB debit", "Ac XXXXXXXX7788 debited INR 1,200.00 on 20-12-26 18:12:10 thru UPI:888000111686. Bal INR 8,450.00 CR. Not you? Call 18001802222-PNB",
+      debit("1200.00", null, "7788", "888000111686", checkMerchant = false)),
     sms("PNB credit", "Ac XXXXXXXX7788 credited INR 5,000.00 on 21-12-26 10:01:02 thru NEFT. Bal INR 13,450.00 CR -PNB",
       credit("5000.00", null, "7788", checkMerchant = false)),
 
     // ---------------- Bank of Baroda ----------------
-    sms("BoB transfer out", "Rs.600.00 transferred from A/c ...3344 to:UPI/435612345687. Total Bal:Rs.4,200.00CR. Avlbl Amt:Rs.4,200.00(21-12-2026 12:10:11) - Bank of Baroda",
-      debit("600.00", null, "3344", "435612345687", checkMerchant = false)),
-    sms("BoB credit", "Rs.3000.00 Credited to A/c ...3344 thru UPI/435612345688 by XXXX XXXX. Total Bal:Rs.7200.00CR. Avlbl Amt:Rs.7200.00(21-12-2026) - Bank of Baroda",
-      credit("3000.00", "XXXX XXXX", "3344", "435612345688")),
+    sms("BoB transfer out", "Rs.600.00 transferred from A/c ...3344 to:UPI/888000111687. Total Bal:Rs.4,200.00CR. Avlbl Amt:Rs.4,200.00(21-12-2026 12:10:11) - Bank of Baroda",
+      debit("600.00", null, "3344", "888000111687", checkMerchant = false)),
+    sms("BoB credit", "Rs.3000.00 Credited to A/c ...3344 thru UPI/888000111688 by XXXX XXXX. Total Bal:Rs.7200.00CR. Avlbl Amt:Rs.7200.00(21-12-2026) - Bank of Baroda",
+      credit("3000.00", "XXXX XXXX", "3344", "888000111688")),
 
     // ---------------- Union Bank ----------------
-    sms("Union debit", "A/c *9911 Debited for Rs:250.00 on 20-12-2026 19:10:44 by Mob Bk ref no 435612345689 Avl Bal Rs:1,750.00.If not you, Call 1800222243 -Union Bank of India",
-      debit("250.00", null, "9911", "435612345689", checkMerchant = false)),
-    sms("Union credit", "A/c *9911 Credited for Rs:1000.00 on 21-12-2026 08:00:12 by Mob Bk ref no 435612345690 Avl Bal Rs:2,750.00 -Union Bank of India",
-      credit("1000.00", null, "9911", "435612345690", checkMerchant = false)),
+    sms("Union debit", "A/c *9911 Debited for Rs:250.00 on 20-12-2026 19:10:44 by Mob Bk ref no 888000111689 Avl Bal Rs:1,750.00.If not you, Call 1800222243 -Union Bank of India",
+      debit("250.00", null, "9911", "888000111689", checkMerchant = false)),
+    sms("Union credit", "A/c *9911 Credited for Rs:1000.00 on 21-12-2026 08:00:12 by Mob Bk ref no 888000111690 Avl Bal Rs:2,750.00 -Union Bank of India",
+      credit("1000.00", null, "9911", "888000111690", checkMerchant = false)),
 
     // ---------------- IDFC FIRST ----------------
-    sms("IDFC debit", "Your A/C XXXXXXX2233 has been debited by INR 999.00 on 20/12/2026 towards UPI/435612345691/SWIGGY. Bal: INR 20,001.00. Not you? Call 18002700720 - IDFC FIRST Bank",
-      debit("999.00", "SWIGGY", "2233", "435612345691")),
+    sms("IDFC debit", "Your A/C XXXXXXX2233 has been debited by INR 999.00 on 20/12/2026 towards UPI/888000111691/SWIGGY. Bal: INR 20,001.00. Not you? Call 18002700720 - IDFC FIRST Bank",
+      debit("999.00", "SWIGGY", "2233", "888000111691")),
     sms("IDFC NEFT credit", "Your A/C XXXXXXX2233 has been credited with INR 12,000.00 on 21/12/2026 by NEFT from ACME CORP. Bal: INR 32,001.00 - IDFC FIRST Bank",
       credit("12000.00", "ACME CORP", "2233")),
 
     // ---------------- Federal ----------------
-    sms("Federal debit VPA", "Rs 450.00 debited from your A/c XX6677 to VPA swiggy@icici on 20-12-2026 (UPI Ref No 435612345692). Not you? call 18004251199 - Federal Bank",
-      debit("450.00", "swiggy@icici", "6677", "435612345692")),
-    sms("Federal credit VPA", "Rs 80.00 credited to your A/c XX6677 from VPA xxxx@okaxis on 21-12-2026 (UPI Ref No 435612345693) - Federal Bank",
-      credit("80.00", "xxxx@okaxis", "6677", "435612345693")),
+    sms("Federal debit VPA", "Rs 450.00 debited from your A/c XX6677 to VPA swiggy@icici on 20-12-2026 (UPI Ref No 888000111692). Not you? call 18004251199 - Federal Bank",
+      debit("450.00", "swiggy@icici", "6677", "888000111692")),
+    sms("Federal credit VPA", "Rs 80.00 credited to your A/c XX6677 from VPA xxxx@okaxis on 21-12-2026 (UPI Ref No 888000111693) - Federal Bank",
+      credit("80.00", "xxxx@okaxis", "6677", "888000111693")),
     sms("Federal rupee sign lakh", "₹1,00,000 credited to your A/c XX6677 on 01-12-2026 by NEFT from ACME CORP. -Federal Bank",
       credit("100000.00", "ACME CORP", "6677")),
 
     // ---------------- UPI app notifications ----------------
-    app("GPay paid", "Payment successful. Paid ₹45.00 to HungerBox. UPI transaction ID: 435612345694", debit("45.00", "HungerBox", null, "435612345694")),
+    app("GPay paid", "Payment successful. Paid ₹45.00 to SnackBox. UPI transaction ID: 888000111694", debit("45.00", "SnackBox", null, "888000111694")),
     app("GPay received", "XXXX XXXX paid you ₹500.00", credit("500.00", "XXXX XXXX")),
     app("GPay cashback", "You won ₹25 cashback!. It's been added to your bank account", credit("25.00", null, null, null, Roles.CASHBACK, checkMerchant = false)),
     app("PhonePe received", "Received ₹250 from XXXX XXXX", credit("250.00", "XXXX XXXX")),
@@ -251,14 +251,14 @@ class TxParserTest {
 
   @Test
   fun balanceIsNeverTheAmount() {
-    val t = TxParser.parse("Dear Customer, Rs.2000 withdrawn at ATM from A/cX6337 on 21Dec26. Avl Bal Rs.10450.50 -SBI", "SBI", Sources.SMS, 0)!!
+    val t = TxParser.parse("Dear Customer, Rs.2000 withdrawn at ATM from A/cX1111 on 21Dec26. Avl Bal Rs.10450.50 -SBI", "SBI", Sources.SMS, 0)!!
     assertEquals(200000L, t.amountPaise)
     assertEquals(1045050L, t.balanceAfterPaise)
   }
 
   @Test
   fun phoneNumbersAreNotAmounts() {
-    val t = TxParser.parse("Dear UPI user A/C X6337 debited by 45.00 on date 21Dec26 trf to HungerBox Refno 051484319274 If not u? call-1800111109 for other services-18001234-SBI.", "SBI", Sources.SMS, 0)!!
+    val t = TxParser.parse("Dear UPI user A/C X1111 debited by 45.00 on date 21Dec26 trf to SnackBox Refno 000111222274 If not u? call-1800111109 for other services-18001234-SBI.", "SBI", Sources.SMS, 0)!!
     assertEquals(4500L, t.amountPaise)
   }
 
@@ -276,6 +276,6 @@ class TxParserTest {
     assertTrue(TxParser.looksMoney("Rs.500 something"))
     assertTrue(TxParser.looksMoney("INR 1,250.50"))
     assertTrue(TxParser.looksMoney("₹1,250"))
-    assertTrue(TxParser.looksMoney("A/C X6337 debited by 45.00"))
+    assertTrue(TxParser.looksMoney("A/C X1111 debited by 45.00"))
   }
 }

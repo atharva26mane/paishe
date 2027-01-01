@@ -12,6 +12,8 @@ export type SetupStatus = {
   sms: boolean;
   readSms: boolean;
   notificationAccess: boolean;
+  /** False when Android has dropped the notification reader, even with access on. */
+  listenerConnected: boolean;
   overlay: boolean;
   postNotifications: boolean;
   battery: boolean;
@@ -38,6 +40,8 @@ export type ScanPreview = {
   earned: number;
   refunds: number;
   leftOut: number;
+  /** Of the new ones: might already be saved, will wait in Needs review. */
+  toReview: number;
 };
 
 export type ImportResult = { imported: number; already: number; unrecognized: number; backupPath: string | null };
@@ -45,3 +49,10 @@ export type ImportResult = { imported: number; already: number; unrecognized: nu
 export type UndoResult = { removed: number; kept: number; unrecognizedRemoved: number };
 
 export type JoinName = { key: string; name: string; count: number };
+
+/** Answer to "Same payment?". 'conflict' = both have these details and they differ: ask which to keep. */
+export type PairResult =
+  | { result: 'joined'; joinId: number; keepId: number }
+  | { result: 'conflict'; fields: string[] }
+  | { result: 'different' }
+  | { result: 'gone' };

@@ -1,4 +1,5 @@
 import type { TxType } from './db';
+import { addTo, emptyStats, standing, Stats } from './totals';
 
 /** One payment as Insights needs it. */
 export type InsightTx = {
@@ -15,22 +16,18 @@ export type InsightTx = {
   category_name: string | null;
   category_skip: number | null;
   out_of_totals: string | null;
+  /** 1 = under review, not counted until he decides */
+  held?: number | null;
 };
 
 export type View = 'name' | 'month' | 'category' | 'bank';
 export type Sort = 'amount' | 'count' | 'date';
 
-export type Stats = { spent: number; earned: number; refunds: number; kept: number; count: number };
 export type GroupRow = Stats & { key: string; label: string };
 
-export type Insights = { rows: GroupRow[]; total: Stats; leftOut: InsightTx[] };
+export type Insights = { rows: GroupRow[]; total: Stats; leftOut: InsightTx[]; review: InsightTx[] };
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-/** Self transfers and failed + reversed payments are left out of every total (same rule as Home). */
-export function included(t: InsightTx): boolean {
-  return !t.out_of_totals && !t.category_skip;
-}
 
 export function nameOf(t: InsightTx): string {
   return t.group_name ?? t.merchant ?? 'Unknown';
@@ -64,18 +61,6 @@ export function groupOf(t: InsightTx, view: View): { key: string; label: string 
   }
 }
 
-export function emptyStats(): Stats {
-  return { spent: 0, earned: 0, refunds: 0, kept: 0, count: 0 };
-}
-
-function add(s: Stats, t: InsightTx) {
-  if (t.type === 'DEBIT') s.spent += t.amount_paise;
-  else if (t.type === 'CREDIT') s.earned += t.amount_paise;
-  else s.refunds += t.amount_paise;
-  s.count += 1;
-  s.kept = s.earned + s.refunds - s.spent;
-}
-
 export function matchesSearch(t: InsightTx, search: string): boolean {
   const s = search.trim().toLowerCase();
   if (!s) return true;
@@ -90,20 +75,22 @@ export function buildInsights(txs: InsightTx[], view: View, opts: { search?: str
   const shown = txs.filter((t) => matchesSearch(t, opts.search ?? ''));
   const total = emptyStats();
   const leftOut: InsightTx[] = [];
+  const review: InsightTx[] = [];
   const groups = new Map<string, GroupRow & { names: Map<string, number> }>();
   for (const t of shown) {
-    if (!included(t)) {
-      leftOut.push(t);
+    const s = standing(t);
+    if (s !== 'COUNTED') {
+      (s === 'REVIEW' ? review : leftOut).push(t);
       continue;
     }
-    add(total, t);
+    addTo(total, t);
     const g = groupOf(t, view);
     let row = groups.get(g.key);
     if (!row) {
       row = { key: g.key, label: g.label, ...emptyStats(), names: new Map() };
       groups.set(g.key, row);
     }
-    add(row, t);
+    addTo(row, t);
     // a name group shows its most used spelling (or the name chosen when joining)
     if (view === 'name') row.names.set(g.label, (row.names.get(g.label) ?? 0) + 1);
   }
@@ -119,12 +106,17 @@ export function buildInsights(txs: InsightTx[], view: View, opts: { search?: str
     if (sort === 'date') return b.key.localeCompare(a.key);
     return b.spent + b.earned + b.refunds - (a.spent + a.earned + a.refunds) || a.label.localeCompare(b.label);
   });
-  return { rows, total, leftOut };
+  return { rows, total, leftOut, review };
 }
 
-/** Payments of one group (for the list screen). key 'left-out' = the ones left out of totals. */
+/** Payments of one group (for the list screen). 'left-out' and 'review' = the ones not in any total. */
 export function txsOfGroup(txs: InsightTx[], view: View, key: string, search = ''): InsightTx[] {
   return txs
     .filter((t) => matchesSearch(t, search))
-    .filter((t) => (key === 'left-out' ? !included(t) : included(t) && groupOf(t, view).key === key));
+    .filter((t) => {
+      const s = standing(t);
+      if (key === 'left-out') return s === 'LEFT_OUT';
+      if (key === 'review') return s === 'REVIEW';
+      return s === 'COUNTED' && groupOf(t, view).key === key;
+    });
 }

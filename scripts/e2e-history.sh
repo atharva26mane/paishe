@@ -43,11 +43,11 @@ ins() { # sender (emulator only takes digits), body
   sleep 1
 }
 BEFORE=$(adb shell content query --uri content://sms/inbox --projection _id 2>/dev/null | grep -c "Row:" || true)
-ins 5560 "Dear UPI user A/C X6337 debited by 120.00 on date 01Oct26 trf to SWIGGY Refno 700000000001 If not u? call-1800111109 for other services-18001234-SBI."
-ins 5560 "Dear UPI user A/C X6337 debited by 89.00 on date 02Oct26 trf to Swiggy Ltd Refno 700000000002 If not u? call-1800111109 for other services-18001234-SBI."
-ins 5560 "Dear UPI user A/C X6337 debited by 300.00 on date 05Oct26 trf to RAHUL SHARMA Refno 700000000003 If not u? call-1800111109 for other services-18001234-SBI."
-ins 5561 "ICICI Bank Acct XX497 debited for Rs 250.00 on 06-Oct-26; ZOMATO credited. UPI:700000000004. Call 18002662 for dispute. SMS BLOCK 497 to 9215676766."
-ins 5561 "Dear Customer, Acct XX497 is credited with Rs 250.00 on 06-Oct-26 as reversal of transaction with UPI:700000000004.-ICICI Bank."
+ins 5560 "Dear UPI user A/C X1111 debited by 120.00 on date 01Oct26 trf to SWIGGY Refno 700000000001 If not u? call-1800111109 for other services-18001234-SBI."
+ins 5560 "Dear UPI user A/C X1111 debited by 89.00 on date 02Oct26 trf to Swiggy Ltd Refno 700000000002 If not u? call-1800111109 for other services-18001234-SBI."
+ins 5560 "Dear UPI user A/C X1111 debited by 300.00 on date 05Oct26 trf to RAHUL SHARMA Refno 700000000003 If not u? call-1800111109 for other services-18001234-SBI."
+ins 5561 "ICICI Bank Acct XX222 debited for Rs 250.00 on 06-Oct-26; ZOMATO credited. UPI:700000000004. Call 18002662 for dispute. SMS BLOCK 222 to 9215676766."
+ins 5561 "Dear Customer, Acct XX222 is credited with Rs 250.00 on 06-Oct-26 as reversal of transaction with UPI:700000000004.-ICICI Bank."
 ins 5562 "Update! INR 35,000.00 deposited in HDFC Bank A/c XX1234 on 01-OCT-26 for NEFT Cr-CITI0000001-ACME CORP-XXXX XXXX-CITIN52026100100001.Avl bal INR 52,340.20. Cheque deposits in A/C are subject to clearing"
 ins 5563 "482913 is your OTP for SBI UPI registration. Do not share it with anyone -SBI"
 ins 5561 "XXXX XXXX has requested money of Rs 300.00 from you via UPI. Pay in iMobile."

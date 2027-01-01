@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Alert, View } from 'react-native';
 
 import { Btn, Card, Chip, Chips, Field, Row, Screen, Section, T } from '../components/ui';
-import { dues, OwedRow, q, run } from '../lib/db';
+import { dues, OWED_COUNTS, OwedRow, q, run } from '../lib/db';
 import { shortDate } from '../lib/dates';
 import { formatMoney, parseAmountInput } from '../lib/money';
 import PaisheNative from '../lib/native';
@@ -79,7 +79,7 @@ export default function Owed() {
     const [they, me, rows] = await Promise.all([
       dues('THEY_OWE'),
       dues('I_OWE'),
-      q<OwedRow>('SELECT * FROM owed WHERE settled_at IS NULL ORDER BY created_at'),
+      q<OwedRow>(`SELECT * FROM owed WHERE ${OWED_COUNTS} ORDER BY created_at`),
     ]);
     return { they, me, rows };
   });

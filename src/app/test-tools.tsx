@@ -8,30 +8,30 @@ const SAMPLES: { label: string; kind: 'SMS' | 'NOTIFICATION'; text: string }[] =
   {
     label: 'SBI debit',
     kind: 'SMS',
-    text: 'Dear UPI user A/C X6337 debited by 45.00 on date 21Dec26 trf to HungerBox Refno 051484319274 If not u? call-1800111109 for other services-18001234-SBI.',
+    text: 'Dear UPI user A/C X1111 debited by 45.00 on date 21Dec26 trf to SnackBox Refno 000111222274 If not u? call-1800111109 for other services-18001234-SBI.',
   },
   {
     label: 'ICICI debit',
     kind: 'SMS',
-    text: 'ICICI Bank Acct XX497 debited for Rs 500.00 on 20-Dec-26; XXXX XXXX credited. UPI:493299602039. Call 18002662 for dispute. SMS BLOCK 497 to 9215676766.',
+    text: 'ICICI Bank Acct XX222 debited for Rs 500.00 on 20-Dec-26; XXXX XXXX credited. UPI:999000111039. Call 18002662 for dispute. SMS BLOCK 222 to 9215676766.',
   },
   {
     label: 'ICICI credit',
     kind: 'SMS',
-    text: 'Dear Customer, Acct XX497 is credited with Rs 750.00 on 20-Dec-26 from XXXX XXXX. UPI:493299602042-ICICI Bank.',
+    text: 'Dear Customer, Acct XX222 is credited with Rs 750.00 on 20-Dec-26 from XXXX XXXX. UPI:999000111042-ICICI Bank.',
   },
   {
     label: 'SBI refund',
     kind: 'SMS',
-    text: 'Dear Customer, Rs.300.00 reversed to your A/C X6337 on 20Dec26 for failed UPI txn Ref 493299602040 -SBI',
+    text: 'Dear Customer, Rs.300.00 reversed to your A/C X1111 on 20Dec26 for failed UPI txn Ref 999000111040 -SBI',
   },
   { label: 'OTP (ignored)', kind: 'SMS', text: '456789 is your OTP for SBI UPI registration. Do not share it with anyone -SBI' },
   {
     label: 'Will be debited (ignored)',
     kind: 'SMS',
-    text: 'ICICI Bank Acct XX497 will be debited for Rs 299.00 on 25-Dec-26 towards JIOHOTSTAR. Call 18002662 for dispute.',
+    text: 'ICICI Bank Acct XX222 will be debited for Rs 299.00 on 25-Dec-26 towards JIOHOTSTAR. Call 18002662 for dispute.',
   },
-  { label: 'GPay paid', kind: 'NOTIFICATION', text: 'Payment successful. Paid ₹45.00 to HungerBox. UPI transaction ID: 051484319274' },
+  { label: 'GPay paid', kind: 'NOTIFICATION', text: 'Payment successful. Paid ₹45.00 to SnackBox. UPI transaction ID: 000111222274' },
   { label: 'PhonePe received', kind: 'NOTIFICATION', text: 'Received ₹250 from XXXX XXXX' },
 ];
 
