@@ -19,13 +19,12 @@ import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
-import expo.modules.paishenative.core.Answer
+import expo.modules.paishenative.ledger.Answer
 import expo.modules.paishenative.core.Cat
-import expo.modules.paishenative.core.DataBus
 import expo.modules.paishenative.core.Notifier
 import expo.modules.paishenative.core.Pipeline
 import expo.modules.paishenative.core.Repo
-import expo.modules.paishenative.core.Split
+import expo.modules.paishenative.ledger.Split
 import expo.modules.paishenative.core.TxRow
 import expo.modules.paishenative.logic.Money
 import expo.modules.paishenative.logic.Roles
@@ -579,10 +578,10 @@ class PopupCard(
     controller.done(txId)
     Pipeline.executor.execute {
       try {
-        repo.saveAnswer(txId, answer, System.currentTimeMillis())
+        repo.ledger.answers.save(txId, answer, System.currentTimeMillis())
         android.util.Log.i("PaishePopup", "saved #$txId as ${repo.getTx(txId)?.status}")
         Notifier.cancelPayment(app, txId)
-        DataBus.changed("saved")
+        Pipeline.afterChange(app, "saved")
       } catch (t: Throwable) {
         android.util.Log.e("PaishePopup", "save failed", t)
       }

@@ -1,5 +1,7 @@
 package expo.modules.paishenative.history
 
+import expo.modules.paishenative.ledger.Alert
+import expo.modules.paishenative.ledger.Ledger
 import expo.modules.paishenative.logic.Formats
 import expo.modules.paishenative.logic.History
 import expo.modules.paishenative.logic.Names
@@ -30,6 +32,13 @@ class HistoryStoreTest {
     assertTrue(HistoryScanner(store, source, 300).run(id))
     return id
   }
+
+  /** A payment as the live receiver or listener would have saved it. */
+  private fun live(type: TxType, paise: Long, merchant: String?, ref: String?, text: String, source: String, sender: String, time: Long): Long =
+    Ledger(db) { now++ }.ingest(
+      Alert(source, sender, text, receivedAt = time, sentAt = time, postKey = if (source == Sources.SMS) null else "key-$time",
+        parsed = ParsedTx(type, paise, merchant, null, ref, null, text, source, sender, time)),
+    ).txId!!
 
   private fun scanAndImport(source: SmsSource = inbox): Long {
     val id = scan(source)
@@ -171,20 +180,18 @@ class HistoryStoreTest {
     // the live receiver already saved one SMS, and the user answered it by hand
     val m = inbox.msgs.first { it.body.contains("trf to") && it.body.contains("debited") }
     val refNo = Regex("Refno (\\d+)").find(m.body)!!.groupValues[1]
+    val real = Math.round(Regex("debited by ([\\d.]+)").find(m.body)!!.groupValues[1].toDouble() * 100)
+    val mine = live(TxType.DEBIT, real, null, refNo, "something else", Sources.SMS, "VM-SBIUPI", m.date + 120_000)
+    // ...and then changed by hand: the alert it came from still says the real amount
     db.exec(
-      "INSERT INTO transactions(type,amount_paise,merchant,upi_ref,raw_text,source,sender,occurred_at,created_at,updated_at,category_id,need_want,status,note,user_edited,category_by) " +
-        "VALUES('DEBIT',1,'MY EDIT',?,?,'SMS','VM-SBIUPI',?,1,1,1,'NEED','DONE','my note',1,'HAND')",
-      refNo, "something else", m.date + 120_000,
+      "UPDATE transactions SET merchant='MY EDIT', amount_paise=1, category_id=1, need_want='NEED', status='DONE', note='my note', user_edited=1, category_by='HAND' WHERE id=?",
+      mine,
     )
     // a GPay alert for another payment, same amount within 3 minutes (different source)
     val m2 = inbox.msgs.first { it.body.contains("ICICI Bank Acct XX497 debited") }
     val amt2 = Regex("Rs ([\\d.]+)").find(m2.body)!!.groupValues[1]
     val paise2 = Math.round(amt2.toDouble() * 100)
-    db.exec(
-      "INSERT INTO transactions(type,amount_paise,merchant,raw_text,source,sender,occurred_at,created_at,updated_at,status) " +
-        "VALUES('DEBIT',?,'From GPay','Paid','NOTIFICATION','com.google.android.apps.nbu.paisa.user',?,1,1,'PENDING')",
-      paise2, m2.date + 60_000,
-    )
+    live(TxType.DEBIT, paise2, "From GPay", null, "Paid", Sources.NOTIFICATION, "com.google.android.apps.nbu.paisa.user", m2.date + 60_000)
     val id = scan()
     val p = store.preview(id)
     store.commit(id, null)
@@ -194,19 +201,18 @@ class HistoryStoreTest {
     assertEquals(1L, row.l("amount_paise"))
     assertEquals("my note", row.s("note"))
     assertEquals(1L, count("SELECT COUNT(*) FROM transactions WHERE upi_ref=? AND type='DEBIT'", refNo))
-    // SMS vs app alert, same amount within 3 min: one payment
-    assertEquals(1L, count("SELECT COUNT(*) FROM transactions WHERE type='DEBIT' AND amount_paise=? AND occurred_at BETWEEN ? AND ?", paise2, m2.date - 180_000, m2.date + 180_000))
+    // SMS vs app alert, same amount, no proof: asked, and counted once meanwhile
+    assertEquals(1L, count("SELECT COUNT(*) FROM transactions WHERE type='DEBIT' AND amount_paise=? AND held=0 AND occurred_at BETWEEN ? AND ?", paise2, m2.date - 180_000, m2.date + 180_000))
     assertEquals("PENDING", db.one("SELECT status FROM transactions WHERE merchant='From GPay'")!!.s("status"))
-    assertTrue(p.already >= 2)
+    assertTrue(count("SELECT COUNT(*) FROM pairs WHERE status='OPEN'") >= 1)
+    assertTrue(p.already >= 1)
+    assertTrue(p.toReview >= 1)
   }
 
   @Test
   fun `the same SMS saved by the live receiver is recognised by its text`() {
     val m = inbox.msgs.first { it.body.contains("HDFC Bank A/c XX1234") } // no ref in this one
-    db.exec(
-      "INSERT INTO transactions(type,amount_paise,raw_text,source,sender,occurred_at,created_at,updated_at,status) VALUES('CREDIT',3500000,?,'SMS',?,?,1,1,'DONE')",
-      m.body, m.address, m.date - 5_000,
-    )
+    live(TxType.CREDIT, 3500000, null, null, m.body, Sources.SMS, m.address!!, m.date - 5_000)
     val same = inbox.msgs.count { it.body == m.body }.toLong()
     assertTrue(same > 1)
     scanAndImport()

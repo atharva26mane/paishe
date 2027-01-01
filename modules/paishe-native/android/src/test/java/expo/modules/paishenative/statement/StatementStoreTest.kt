@@ -6,6 +6,10 @@ import expo.modules.paishenative.history.l
 import expo.modules.paishenative.history.long
 import expo.modules.paishenative.history.one
 import expo.modules.paishenative.history.s
+import expo.modules.paishenative.ledger.Alert
+import expo.modules.paishenative.ledger.Ledger
+import expo.modules.paishenative.logic.ParsedTx
+import expo.modules.paishenative.logic.Sources
 import expo.modules.paishenative.logic.TxType
 import expo.modules.paishenative.statement.logic.RowStatus
 import expo.modules.paishenative.statement.logic.StatementApp
@@ -35,15 +39,20 @@ class StatementStoreTest {
 
   private fun read(vararg rows: StatementRow) = StatementRead(StatementApp.PHONEPE, rows.toList(), emptyList())
 
-  private fun smsTx(paise: Long, time: Long, ref: String?, merchant: String?, edited: Int = 0, bank: String = "SBI", acct: String = "4444"): Long =
-    db.insert(
-      "INSERT INTO transactions(type,amount_paise,merchant,account_last4,upi_ref,raw_text,source,sender,occurred_at,created_at,updated_at,status,user_edited,bank) " +
-        "VALUES('DEBIT',?,?,?,?,'fake sms','SMS','VM-SBIUPI',?,?,?,'DONE',?,?)",
-      paise, merchant, acct, ref, time, time, time, edited, bank,
+  /** A payment the live SMS receiver saved, with the details a test needs. */
+  private fun smsTx(paise: Long, time: Long, ref: String?, merchant: String?, edited: Int = 0, bank: String = "SBI", acct: String = "4444"): Long {
+    val text = "fake sms ${++smsSeen}"
+    val sender = "VM-${bank}UPI"
+    val out = Ledger(db, java.time.ZoneId.of("Asia/Kolkata")) { now++ }.ingest(
+      Alert(Sources.SMS, sender, text, receivedAt = time, sentAt = time, parsed = ParsedTx(TxType.DEBIT, paise, merchant, acct.ifEmpty { null }, ref, null, text, Sources.SMS, sender, time)),
     )
+    db.exec("UPDATE transactions SET status='DONE', user_edited=? WHERE id=?", edited, out.txId)
+    return out.txId!!
+  }
+  private var smsSeen = 0
 
   @Test fun importSavesImportedPaymentsWithCleanNames() {
-    val r = store.commit(read(row(1, 4500, "500000000001", name = "Fake Tea Stall  ☕"), row(2, 125050, "500000000002", name = "Fake Friend", type = TxType.CREDIT)), emptySet(), null)
+    val r = store.commit(read(row(1, 4500, "500000000001", name = "Fake Tea Stall  ☕"), row(2, 125050, "500000000002", name = "Fake Friend", type = TxType.CREDIT)), null)
     assertEquals(2, r.added)
     val tx = db.one("SELECT * FROM transactions WHERE upi_ref='500000000001'")!!
     assertEquals("IMPORTED", tx.s("status"))
@@ -59,8 +68,8 @@ class StatementStoreTest {
 
   @Test fun importingTheSameFileTwiceAddsNothing() {
     val f = read(*(1..300).map { row(it, 1000L + it, "5000000%05d".format(it)) }.toTypedArray())
-    assertEquals(300, store.commit(f, emptySet(), null).added)
-    val again = store.commit(f, emptySet(), null)
+    assertEquals(300, store.commit(f, null).added)
+    val again = store.commit(f, null)
     assertEquals(0, again.added)
     assertEquals(300, again.already)
     assertEquals(0, again.filled)
@@ -69,8 +78,7 @@ class StatementStoreTest {
 
   @Test fun existingPaymentGetsOnlyMissingDetailsAndUndoPutsThemBack() {
     val id = smsTx(4500, t0 + 60 * min + 30_000, "500000000001", "teastall@ybl", acct = "")
-    db.exec("UPDATE transactions SET account_last4=NULL WHERE id=?", id)
-    val r = store.commit(read(row(1, 4500, "500000000001")), emptySet(), null)
+    val r = store.commit(read(row(1, 4500, "500000000001")), null)
     assertEquals(0, r.added)
     assertEquals(1, r.filled)
     val tx = db.one("SELECT * FROM transactions WHERE id=?", id)!!
@@ -89,31 +97,33 @@ class StatementStoreTest {
 
   @Test fun handEditedNameIsNeverReplaced() {
     val id = smsTx(4500, t0 + 60 * min, "500000000001", "chai", edited = 1)
-    store.commit(read(row(1, 4500, "500000000001")), emptySet(), null)
+    store.commit(read(row(1, 4500, "500000000001")), null)
     assertEquals("chai", db.one("SELECT merchant FROM transactions WHERE id=?", id)!!.s("merchant"))
   }
 
-  @Test fun possibleDuplicateIsAddedOnlyWhenChosen() {
+  @Test fun possibleDuplicateIsHeldForReviewAndCountedOnce() {
     smsTx(4500, t0 + 60 * min + 60_000, null, "Tea")
-    smsTx(9900, t0 + 120 * min + 60_000, null, "Shop")
     val f = read(row(1, 4500, "500000000001"), row(2, 9900, "500000000002"))
-    val r = store.commit(f, setOf(2), null)
-    assertEquals(1, r.added)
-    assertEquals(1, r.possibleAdded)
-    assertEquals(1L, count("SELECT COUNT(*) FROM transactions WHERE amount_paise=4500"))
-    assertEquals(2L, count("SELECT COUNT(*) FROM transactions WHERE amount_paise=9900"))
-    assertEquals(1L, count("SELECT possible_skipped FROM statement_imports WHERE id=?", r.importId))
+    val (_, summary) = store.preview(f, 2)
+    assertEquals(1, summary.possibleDuplicates)
+    assertEquals(9900L, summary.spentPaise)
+    assertEquals(1L, count("SELECT COUNT(*) FROM transactions"))
+    val r = store.commit(f, null)
+    assertEquals(2, r.added)
+    assertEquals(1, r.toReview)
+    assertEquals(1L, count("SELECT COUNT(*) FROM payments WHERE amount_paise=4500 AND held=0"))
+    assertEquals(1L, count("SELECT COUNT(*) FROM pairs WHERE status='OPEN'"))
   }
 
   @Test fun failedPaymentsAreLeftOut() {
-    val r = store.commit(read(row(1, 4500, "500000000001", status = RowStatus.FAILED), row(2, 100, "500000000002")), emptySet(), null)
+    val r = store.commit(read(row(1, 4500, "500000000001", status = RowStatus.FAILED), row(2, 100, "500000000002")), null)
     assertEquals(1, r.added)
     assertEquals(0L, count("SELECT COUNT(*) FROM transactions WHERE amount_paise=4500"))
     assertEquals(1L, count("SELECT failed_count FROM statement_imports"))
   }
 
   @Test fun undoRemovesImportedButKeepsHandEdits() {
-    val r = store.commit(read(row(1, 4500, "500000000001"), row(2, 100, "500000000002")), emptySet(), null)
+    val r = store.commit(read(row(1, 4500, "500000000001"), row(2, 100, "500000000002")), null)
     db.exec("UPDATE transactions SET user_edited=1, need_want='NEED' WHERE upi_ref='500000000002'")
     val u = store.undo(r.importId)
     assertEquals(1, u.removed)
@@ -121,13 +131,13 @@ class StatementStoreTest {
     assertEquals(1L, count("SELECT COUNT(*) FROM transactions"))
     assertEquals("UNDONE", db.one("SELECT status FROM statement_imports WHERE id=?", r.importId)!!.s("status"))
     // after undo the same file imports again (only the one he kept is already there)
-    assertEquals(1, store.commit(read(row(1, 4500, "500000000001"), row(2, 100, "500000000002")), emptySet(), null).added)
+    assertEquals(1, store.commit(read(row(1, 4500, "500000000001"), row(2, 100, "500000000002")), null).added)
   }
 
   @Test fun categoryRuleForANameFillsImports() {
     val food = db.one("SELECT id FROM categories WHERE kind='CATEGORY' AND name='Food'")!!.l("id")!!
     HistoryStore(db).applyNameRule("fake tea stall", "CATEGORY", food, false)
-    store.commit(read(row(1, 4500, "500000000001")), emptySet(), null)
+    store.commit(read(row(1, 4500, "500000000001")), null)
     val tx = db.one("SELECT category_id, category_by FROM transactions")!!
     assertEquals(food, tx.l("category_id"))
     assertEquals("RULE", tx.s("category_by"))
@@ -135,7 +145,7 @@ class StatementStoreTest {
 
   @Test fun ownNameIsASelfTransfer() {
     db.exec("UPDATE settings SET value=? WHERE key='own_names'", "[\"Fake Me\"]")
-    store.commit(read(row(1, 500000, "500000000001", name = "FAKE ME")), emptySet(), null)
+    store.commit(read(row(1, 500000, "500000000001", name = "FAKE ME")), null)
     val tx = db.one("SELECT t.suggested_role, c.role FROM transactions t LEFT JOIN categories c ON c.id=t.category_id")!!
     assertEquals("SELF_TRANSFER", tx.s("suggested_role"))
     assertEquals("SELF_TRANSFER", tx.s("role"))

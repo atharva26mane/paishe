@@ -1,19 +1,19 @@
 package expo.modules.paishenative.statement.logic
 
 import expo.modules.paishenative.history.HistoryStore
+import expo.modules.paishenative.ledger.Alert
+import expo.modules.paishenative.ledger.Kind
+import expo.modules.paishenative.ledger.Ledger
 import expo.modules.paishenative.history.SqlDb
 import expo.modules.paishenative.history.l
 import expo.modules.paishenative.history.long
 import expo.modules.paishenative.history.one
 import expo.modules.paishenative.history.s
-import expo.modules.paishenative.logic.Names
-import expo.modules.paishenative.logic.OwnNames
-import expo.modules.paishenative.logic.Roles
+import expo.modules.paishenative.logic.ParsedTx
 import expo.modules.paishenative.logic.TxType
-import java.time.Instant
 import java.time.ZoneId
 
-data class StatementCommit(val importId: Long, val added: Int, val filled: Int, val already: Int, val possibleAdded: Int)
+data class StatementCommit(val importId: Long, val added: Int, val filled: Int, val already: Int, val toReview: Int)
 
 data class StatementUndo(val removed: Int, val kept: Int, val restored: Int)
 
@@ -22,6 +22,8 @@ data class StatementUndo(val removed: Int, val kept: Int, val restored: Int)
  *
  *  - new payments are saved as IMPORTED (never Pending, never reminded, no popup), source STATEMENT
  *  - names: same cleaning, name key, joins and "category once per name" rules as the SMS scan
+ *  - every row goes through the same matching as live alerts ([Ledger]): joined only with proof,
+ *    "might be the same" waits in Needs review
  *  - a payment already in Paishe only gets details it was missing, and Undo puts those back
  *  - Undo keeps payments edited by hand
  */
@@ -30,13 +32,30 @@ class StatementStore(
   private val zone: ZoneId = ZoneId.systemDefault(),
   private val clock: () -> Long = { System.currentTimeMillis() },
 ) {
-  private val history = HistoryStore(db, clock)
-  private val dayOf = { t: Long -> Instant.ofEpochMilli(t).atZone(zone).toLocalDate().toEpochDay() }
+  private class TrialRun(val result: Pair<List<RowMatch>, StatementSummary>) : RuntimeException()
 
-  /** What Import would do. Writes nothing. */
+  /**
+   * What Import would do: the import itself, run and then rolled back, so the numbers can't differ from
+   * what gets saved. Writes nothing.
+   */
   fun preview(read: StatementRead, lines: Int): Pair<List<RowMatch>, StatementSummary> {
-    val matches = StatementMatch.matchAll(read.rows, known(read.rows), dayOf)
-    return matches to StatementSummaries.of(read, matches, lines)
+    try {
+      db.tx<Unit> {
+        val done = apply(read, null)
+        val summary = StatementSummaries.of(read, done.matches, lines)
+        fun sum(type: TxType) = db.long(
+          "SELECT COALESCE(SUM(t.amount_paise),0) FROM payments t LEFT JOIN categories c ON c.id=t.category_id " +
+            "WHERE t.stmt_import_id=? AND t.type=? AND t.out_of_totals IS NULL AND t.held=0 AND COALESCE(c.skip_totals,0)=0",
+          done.importId, type.name,
+        ) ?: 0L
+        throw TrialRun(
+          done.matches to summary.copy(spentPaise = sum(TxType.DEBIT), earnedPaise = sum(TxType.CREDIT), refundsPaise = sum(TxType.REFUND)),
+        )
+      }
+    } catch (t: TrialRun) {
+      return t.result
+    }
+    error("Preview failed")
   }
 
   companion object {
@@ -58,42 +77,6 @@ class StatementStore(
     }
   }
 
-  /** Payments already in Paishe that a statement row could be (near its dates, or carrying one of its refs / ids). */
-  fun known(rows: List<StatementRow>): List<KnownTx> {
-    if (rows.isEmpty()) return emptyList()
-    val day = 24 * 60 * 60 * 1000L
-    val from = rows.minOf { it.time } - day
-    val to = rows.maxOf { it.time } + day
-    val refs = rows.mapNotNull { it.utr?.trim()?.ifEmpty { null } }.distinct()
-    val ids = rows.mapNotNull { it.txnId?.trim()?.ifEmpty { null } }.distinct()
-    val out = LinkedHashMap<Long, KnownTx>()
-    fun add(r: Map<String, Any?>) {
-      val id = r.l("id")!!
-      out[id] = KnownTx(
-        id = id,
-        type = TxType.valueOf(r.s("type")!!),
-        amountPaise = r.l("amount_paise")!!,
-        time = r.l("occurred_at")!!,
-        upiRef = r.s("upi_ref"),
-        txnId = r.s("txn_id"),
-        merchant = r.s("merchant"),
-        accountLast4 = r.s("account_last4"),
-        // A payment saved from the popup / edit screen may have a name he typed: never fill over it.
-        editedByHand = if ((r.l("user_edited") ?: 0L) == 1L) setOf("merchant") else emptySet(),
-      )
-    }
-    val cols = "id,type,amount_paise,occurred_at,upi_ref,txn_id,merchant,account_last4,user_edited"
-    db.query("SELECT $cols FROM transactions WHERE occurred_at BETWEEN ? AND ?", from, to).forEach(::add)
-    // refs and ids match at any date (SQLite allows up to 999 parameters: go in chunks)
-    for (chunk in refs.chunked(400)) {
-      db.query("SELECT $cols FROM transactions WHERE upi_ref IN (${chunk.joinToString(",") { "?" }})", *chunk.toTypedArray()).forEach(::add)
-    }
-    for (chunk in ids.chunked(400)) {
-      db.query("SELECT $cols FROM transactions WHERE txn_id IN (${chunk.joinToString(",") { "?" }})", *chunk.toTypedArray()).forEach(::add)
-    }
-    return out.values.toList()
-  }
-
   /** Bank for a row: Google Pay names it; PhonePe only shows the account, so use the bank already known for that account. */
   fun bankFor(row: StatementRow): String {
     bankFromText(row.bankName)?.let { return it }
@@ -108,115 +91,108 @@ class StatementStore(
     return row.bankName ?: appName(row.app)
   }
 
-  private fun ownNames(): List<String> {
-    val json = db.one("SELECT value FROM settings WHERE key='own_names'")?.s("value") ?: return emptyList()
-    return Regex("\"((?:[^\"\\\\]|\\\\.)*)\"").findAll(json).map { it.groupValues[1] }.toList()
-  }
+  private data class Done(val importId: Long, val matches: List<RowMatch>, val added: Int, val filled: Int, val already: Int, val toReview: Int)
 
-  private fun selfCategory(kind: String): Long? =
-    db.one("SELECT id FROM categories WHERE kind=? AND role='SELF_TRANSFER' LIMIT 1", kind)?.l("id")
+  /** Puts every row through the same matching as live alerts. */
+  private fun apply(read: StatementRead, backupPath: String?): Done {
+    val ledger = Ledger(db, zone, clock)
+    return ledger.batch {
+      val now = clock()
+      val ok = read.rows.filter { it.status == RowStatus.SUCCESS }
+      val failed = read.rows.count { it.status == RowStatus.FAILED }
+      val importId = db.insert(
+        "INSERT INTO statement_imports(app,status,imported_at,from_time,to_time,found,failed_count,unrec_count,backup_path) " +
+          "VALUES(?,'IMPORTED',?,?,?,?,?,?,?)",
+        read.app.name, now, ok.minOfOrNull { it.time }, ok.maxOfOrNull { it.time }, read.rows.size, failed, read.issues.size, backupPath,
+      )
+      val claimed = HashSet<Long>()
+      val repeats = StatementMatch.repeats(read.rows)
+      val matches = ArrayList<RowMatch>()
+      var added = 0
+      var filled = 0
+      var already = 0
+      var toReview = 0
+      for (row in read.rows) {
+        if (row.status == RowStatus.FAILED) { matches.add(RowMatch.Failed(row)); continue }
+        val first = repeats[row.lineNo]
+        if (first != null) { matches.add(RowMatch.RepeatInFile(row, first)); continue }
+        val app = appName(row.app)
+        val text = row.raw.ifBlank { "$app line ${row.lineNo}: ${row.amountPaise} ${row.name.orEmpty()}" }
+        val parsed = ParsedTx(
+          type = row.type, amountPaise = row.amountPaise, merchantOrPerson = row.name, accountLast4 = row.accountLast4, upiRef = row.utr,
+          balanceAfterPaise = null, rawText = text, source = SOURCE, sender = bankFromText(row.bankName) ?: row.bankName, time = row.time,
+          appTxnId = row.txnId,
+        )
+        val joinsBefore = db.long("SELECT COALESCE(MAX(id),0) FROM joins")!!
+        val out = ledger.ingest(
+          Alert(Ledger.STATEMENT, app, text, receivedAt = row.time, sentAt = row.time, stmtImportId = importId, parsed = parsed),
+          claimed,
+        )
+        when (out.kind) {
+          Kind.NEW -> { added++; matches.add(RowMatch.New(row)) }
+          Kind.ASK -> { added++; toReview++; matches.add(RowMatch.Possible(row, out.candidates.first())) }
+          else -> {
+            already++
+            val changed = db.long("SELECT COUNT(*) FROM joins WHERE id>?", joinsBefore)!! > 0
+            if (changed) filled++
+            matches.add(RowMatch.Same(row, out.txId ?: 0L, emptyMap()))
+          }
+        }
+      }
+      db.exec(
+        "UPDATE statement_imports SET new_count=?, already_count=?, filled_count=?, possible_added=? WHERE id=?",
+        added, already, filled, toReview, importId,
+      )
+      Done(importId, matches, added, filled, already, toReview)
+    }
+  }
 
   /**
-   * Saves the import. [addPossible] = line numbers of "Possible duplicate" rows he chose to add anyway.
-   * Matches are worked out again inside the transaction, so nothing changed since the preview can be added twice.
+   * Saves the import. Rows that might already be saved are added but not counted until he answers
+   * in Needs review.
    */
-  fun commit(read: StatementRead, addPossible: Set<Int>, backupPath: String?): StatementCommit = db.tx {
-    val matches = StatementMatch.matchAll(read.rows, known(read.rows), dayOf)
-    val now = clock()
-    val ok = read.rows.filter { it.status == RowStatus.SUCCESS }
-    val importId = db.insert(
-      "INSERT INTO statement_imports(app,status,imported_at,from_time,to_time,found,failed_count,unrec_count,backup_path) " +
-        "VALUES(?,'IMPORTED',?,?,?,?,?,?,?)",
-      read.app.name, now, ok.minOfOrNull { it.time }, ok.maxOfOrNull { it.time }, read.rows.size,
-      matches.count { it is RowMatch.Failed }, read.issues.size, backupPath,
-    )
-    val own = ownNames()
-    var added = 0
-    var possibleAdded = 0
-    var possibleSkipped = 0
-    var filled = 0
-    var already = 0
-    for (m in matches) {
-      when (m) {
-        is RowMatch.New -> { insert(importId, m.row, own, now); added++ }
-        is RowMatch.Possible ->
-          if (m.row.lineNo in addPossible) { insert(importId, m.row, own, now); possibleAdded++ } else possibleSkipped++
-        is RowMatch.Same -> {
-          already++
-          if (fill(importId, m.txId, m.row, m.fills)) filled++
-        }
-        is RowMatch.Failed, is RowMatch.RepeatInFile -> {}
-      }
-    }
-    db.exec(
-      "UPDATE statement_imports SET new_count=?, already_count=?, filled_count=?, possible_added=?, possible_skipped=? WHERE id=?",
-      added + possibleAdded, already, filled, possibleAdded, possibleSkipped, importId,
-    )
-    StatementCommit(importId, added + possibleAdded, filled, already, possibleAdded)
+  fun commit(read: StatementRead, backupPath: String?): StatementCommit = db.tx {
+    val d = apply(read, backupPath)
+    StatementCommit(d.importId, d.added, d.filled, d.already, d.toReview)
   }
 
-  private fun insert(importId: Long, r: StatementRow, own: List<String>, now: Long) {
-    val bank = bankFor(r)
-    val name = Names.clean(r.name) ?: Names.unknown(bank)
-    val nameKey = Names.key(name)
-    val kind = HistoryStore.kindFor(r.type)
-    var role: String? = if (r.type == TxType.REFUND) Roles.REFUND else null
-    var catId: Long? = null
-    if (OwnNames.matches(r.name, own)) {
-      role = Roles.SELF_TRANSFER
-      catId = selfCategory(kind)
-    }
-    if (catId == null) catId = history.ruleCategory(nameKey, kind)
-    db.insert(
-      "INSERT INTO transactions(type,amount_paise,merchant,account_last4,upi_ref,raw_text,source,sender,occurred_at,created_at,updated_at," +
-        "category_id,status,suggested_role,reminded,merchant_raw,name_key,bank,user_edited,category_by,txn_id,stmt_import_id) " +
-        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'IMPORTED',?,1,?,?,?,0,?,?,?)",
-      r.type.name, r.amountPaise, name, r.accountLast4, r.utr, r.raw, SOURCE, appName(r.app), r.time, now, now,
-      catId, role, r.name, nameKey, bank, if (catId != null) "RULE" else null, r.txnId, importId,
-    )
-  }
-
-  /** Writes only the missing details, and remembers the old value for Undo. */
-  private fun fill(importId: Long, txId: Long, row: StatementRow, fills: Map<String, String>): Boolean {
-    if (fills.isEmpty()) return false
-    val cur = db.one("SELECT merchant, merchant_raw, name_key, upi_ref, account_last4, txn_id FROM transactions WHERE id=?", txId) ?: return false
-    var any = false
-    fun set(col: String, value: String?) {
-      if (value == null || value == cur.s(col)) return
-      db.exec("INSERT INTO statement_fills(import_id,tx_id,field,old_value,new_value) VALUES(?,?,?,?,?)", importId, txId, col, cur.s(col), value)
-      db.exec("UPDATE transactions SET $col=? WHERE id=?", value, txId)
-      any = true
-    }
-    fills["merchant"]?.let { raw ->
-      val clean = Names.clean(raw)
-      if (clean != null) {
-        set("merchant", clean)
-        set("name_key", Names.key(clean))
-        if (cur.s("merchant_raw").isNullOrBlank()) set("merchant_raw", raw)
-      }
-    }
-    set("upi_ref", fills["upi_ref"])
-    set("account_last4", fills["account_last4"])
-    set("txn_id", fills["txn_id"])
-    return any
-  }
-
-  /** Removes the payments this import added (except ones edited by hand) and puts back details it filled in. */
+  /**
+   * Removes the payments this import added and puts back details it filled in. Kept: payments edited
+   * by hand, payments something else also reported, and ones he deleted (so they don't come back).
+   */
   fun undo(importId: Long): StatementUndo = db.tx {
     val imp = db.one("SELECT status FROM statement_imports WHERE id=?", importId) ?: error("No such import")
     check(imp.s("status") == "IMPORTED") { "Only a finished import can be undone" }
-    val removed = db.update("DELETE FROM transactions WHERE stmt_import_id=? AND user_edited=0", importId)
-    val kept = (db.long("SELECT COUNT(*) FROM transactions WHERE stmt_import_id=?", importId) ?: 0).toInt()
+    val ledger = Ledger(db, zone, clock)
     var restored = 0
-    for (f in db.query("SELECT * FROM statement_fills WHERE import_id=? ORDER BY id DESC", importId)) {
-      val col = f.s("field")!!
-      require(col in setOf("merchant", "merchant_raw", "name_key", "upi_ref", "account_last4", "txn_id"))
-      // only if nothing changed it since (a hand edit wins)
-      restored += db.update(
-        "UPDATE transactions SET $col=? WHERE id=? AND $col IS ? AND user_edited=0",
-        f.s("old_value"), f.l("tx_id"), f.s("new_value"),
-      )
+    for (e in db.query(
+      "SELECT e.id AS id FROM evidence e JOIN transactions t ON t.id=e.tx_id WHERE e.stmt_import_id=? AND COALESCE(t.stmt_import_id,-1)<>? AND t.deleted_at IS NULL",
+      importId, importId,
+    )) {
+      for (j in db.query("SELECT id FROM joins WHERE evidence_id=? AND undone_at IS NULL", e.l("id"))) {
+        if (ledger.undoJoin(j.l("id")!!)) restored++
+      }
+      db.exec("DELETE FROM evidence WHERE id=?", e.l("id"))
     }
+    var removed = 0
+    var kept = 0
+    for (t in db.query("SELECT id, user_edited, deleted_at, merged_into FROM transactions WHERE stmt_import_id=?", importId)) {
+      val id = t.l("id")!!
+      if (t["deleted_at"] != null || t["merged_into"] != null) continue
+      if (t.l("user_edited") == 1L) { kept++; continue }
+      val elsewhere = db.long("SELECT COUNT(*) FROM evidence WHERE tx_id=? AND (stmt_import_id IS NULL OR stmt_import_id<>?)", id, importId)!! > 0
+      if (elsewhere) {
+        // another statement or a live alert also has this payment: it stays, under the other one
+        val other = db.one("SELECT stmt_import_id AS s FROM evidence WHERE tx_id=? AND stmt_import_id IS NOT NULL AND stmt_import_id<>?", id, importId)?.l("s")
+        db.exec("UPDATE transactions SET stmt_import_id=? WHERE id=?", other, id)
+        db.exec("DELETE FROM evidence WHERE tx_id=? AND stmt_import_id=?", id, importId)
+        kept++
+        continue
+      }
+      HistoryStore(db, clock).removePayment(id)
+      removed++
+    }
+    ledger.recompute()
     db.exec("UPDATE statement_imports SET status='UNDONE', undone_at=?, kept_count=? WHERE id=?", clock(), kept, importId)
     StatementUndo(removed, kept, restored)
   }

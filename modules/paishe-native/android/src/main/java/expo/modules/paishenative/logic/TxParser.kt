@@ -636,6 +636,11 @@ object TxParser {
   }
 
   /** A bank reference only. Phone numbers in UPI IDs, mandate / order refs and app transaction ids are never returned. */
+  /** The bank ref number and the account in a message, for one he classifies by hand. */
+  fun refIn(text: String): String? = findRef(normalize(text))
+
+  fun accountIn(text: String): String? = findAccount(normalize(text), false)
+
   private fun findRef(norm: String): String? {
     val t = ANY_VPA.replace(norm, " @ ")
     for (rx in REF_PATTERNS) for (m in rx.findAll(t)) {

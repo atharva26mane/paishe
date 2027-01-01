@@ -58,9 +58,16 @@ object PopupController {
     }
   }
 
-  fun refreshIfShowing(ctx: Context, txId: Long) {
-    if (card?.txId == txId) render()
+  /** Another alert was joined to this payment. */
+  fun joined(ctx: Context, txId: Long) {
+    if (card?.txId == txId && !touched) render()
   }
+
+  /** A later alert might be this payment. */
+  fun askSame(ctx: Context, newId: Long, candidates: List<Long>) {}
+
+  /** Payments changed in the app: drop the ones that no longer need an answer. */
+  fun sync(ctx: Context) {}
 
   private fun showWindow(app: Context) {
     val w = app.getSystemService(WindowManager::class.java) ?: return
