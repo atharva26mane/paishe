@@ -126,6 +126,21 @@ object Banks {
     "AUBANK" to "AU Bank", "RBLBNK" to "RBL", "IDBI" to "IDBI", "SCBANK" to "Standard Chartered", "AMEX" to "Amex",
   )
 
+  /** SMS headers of banks, cards, wallets and UPI apps (start of the name after "VM-"). */
+  private val KNOWN_SENDERS = CODES.map { it.first }.filter { it != "INDUS" } + listOf(
+    "ICIOTP", "INDUSB", "INDUSL", "PYTM", "PHONPE", "PHNEPE", "PHONEPE", "GPAY", "GOOGPAY", "AMZPAY", "AMAZONPAY", "NPCI", "BHIM",
+    "MOBIKW", "JUPITR", "SLICEI", "CREDIN", "JIOPBS", "EQUTAS", "DBSBNK", "HSBC", "CITIBK", "CITIBA", "BANDHN", "UCOBNK", "INDBNK",
+    "KVBANK", "KVBLTD", "SIBSMS", "MAHABK", "PSBANK", "DCBANK", "AIRTELPAY", "SBYONO", "ATMSBI", "CBSSBI", "WHATSAPP",
+  )
+
+  /** False for an SMS from a sender that isn't a known bank / wallet / payment header. */
+  fun isKnownSender(sender: String?): Boolean {
+    val up = sender?.trim()?.uppercase().orEmpty()
+    if (up.none { it.isLetter() }) return false
+    val core = up.replace(Regex("^[A-Z]{2}-"), "").replace(Regex("-[A-Z]$"), "")
+    return KNOWN_SENDERS.any { core.startsWith(it) }
+  }
+
   fun fromSender(source: String, sender: String?): String {
     if (source == Sources.MANUAL) return "Cash"
     val s = sender?.trim().orEmpty()
