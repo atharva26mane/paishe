@@ -2,7 +2,7 @@ import { Stack, useLocalSearchParams } from 'expo-router';
 import React from 'react';
 
 import { TxList } from '../components/TxList';
-import { Tx, TX_SELECT, q } from '../lib/db';
+import { txsByIds } from '../lib/db';
 import { txsOfGroup, View } from '../lib/insights';
 import { loadInsightTxs } from '../lib/insightsData';
 import { useData } from '../lib/useData';
@@ -18,13 +18,7 @@ export default function InsightsList() {
     const picked = p.all
       ? all.filter((t) => (t.eff_key ?? '') === p.key)
       : txsOfGroup(all, p.view, p.key, p.q ?? '');
-    if (!picked.length) return [];
-    const ids = picked.map((t) => t.id);
-    const rows: Tx[] = [];
-    for (let i = 0; i < ids.length; i += 500) {
-      const part = ids.slice(i, i + 500);
-      rows.push(...(await q<Tx>(`${TX_SELECT} WHERE t.id IN (${part.map(() => '?').join(',')})`, part)));
-    }
+    const rows = await txsByIds(picked.map((t) => t.id));
     return rows.sort((a, b) => b.occurred_at - a.occurred_at || b.id - a.id);
   }, [p.view, p.key, from, to, p.q, p.all]);
 

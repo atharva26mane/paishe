@@ -5,12 +5,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Ledger, LeaderRow } from '../../components/ledger';
 import { Banner, Btn, Card, Row, T } from '../../components/ui';
-import { counts, getSetting, listTransactions, owedTotals, q, setSetting, totals, Tx } from '../../lib/db';
+import { UnderReview } from '../../components/UnderReview';
+import { getSetting, ListTx, listTransactions, owedTotals, pendingCount, q, setSetting, totals } from '../../lib/db';
 import { monthName, monthRange, shortDate, startOfDay, endOfDay, time12 } from '../../lib/dates';
 import { formatMoney } from '../../lib/money';
 import PaisheNative from '../../lib/native';
+import { reviewCounts } from '../../lib/review';
 import { ImportRow, startScan } from '../../lib/scan';
-import { getStatus, missingCount } from '../../lib/setup';
+import { getStatus, LISTENER_WAIT_MS, listenerDropped, missingCount } from '../../lib/setup';
 import { typeColor, useTheme } from '../../lib/theme';
 import { useData } from '../../lib/useData';
 
@@ -44,7 +46,7 @@ function CountBox({ label, value, onPress }: { label: string; value: number; onP
   );
 }
 
-function TodayRow({ tx }: { tx: Tx }) {
+function TodayRow({ tx }: { tx: ListTx }) {
   const { c } = useTheme();
   const bits = [
     tx.category_name ?? (tx.type === 'DEBIT' ? 'No category' : 'No source'),
@@ -52,7 +54,8 @@ function TodayRow({ tx }: { tx: Tx }) {
   ]
     .filter(Boolean)
     .join(' · ');
-  const pending = tx.status === 'PENDING';
+  const held = !!tx.held;
+  const pending = held || tx.status === 'PENDING';
   return (
     <Pressable
       onPress={() => router.push(`/tx/${tx.id}`)}
@@ -74,7 +77,7 @@ function TodayRow({ tx }: { tx: Tx }) {
           {tx.merchant ?? (tx.type === 'DEBIT' ? 'Payment' : tx.type === 'CREDIT' ? 'Money in' : 'Refund')}
         </T>
         <T size={12} sub={!pending} color={pending ? c.warnText : undefined} numberOfLines={1}>
-          {pending ? 'Needs details' : bits}
+          {held ? 'Under review, not counted yet' : pending ? 'Needs details' : bits}
         </T>
       </View>
       <T mono color={typeColor(c, tx.type)}>
@@ -88,28 +91,38 @@ function TodayRow({ tx }: { tx: Tx }) {
 export default function Home() {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
-  const { data, reload } = useData(async () => {
+  const { data, error, reload } = useData(async () => {
     const r = monthRange();
     const now = new Date();
-    const [t, n, o, today] = await Promise.all([
+    const [t, pending, review, o, today] = await Promise.all([
       totals(r.from, r.to),
-      counts(),
+      pendingCount(),
+      reviewCounts(),
       owedTotals(),
-      listTransactions({ from: startOfDay(now), to: endOfDay(now), limit: 100 }),
+      listTransactions({ from: startOfDay(now), to: endOfDay(now) }),
     ]);
     let missing = 0;
+    let dropped = false;
     try {
-      missing = missingCount(getStatus());
+      const s = getStatus();
+      missing = missingCount(s);
+      dropped = listenerDropped(s);
     } catch {}
     const scan = await q<ImportRow>("SELECT * FROM imports ORDER BY id DESC LIMIT 1");
     const offer = scan.length === 0 && (await getSetting('history_offer')) !== 'done';
-    return { t, n, o, today, day: shortDate(now.getTime()), missing, scan: scan[0] ?? null, offer };
+    return { t, pending, review, o, today, day: shortDate(now.getTime()), missing, dropped, scan: scan[0] ?? null, offer };
   });
 
   // an unfinished old-messages scan continues when the app opens
   useEffect(() => {
     PaisheNative.scanResume().catch(() => {});
   }, []);
+
+  // Android connects the notification reader shortly after the app starts: look again once it should be there
+  useEffect(() => {
+    const t = setTimeout(reload, LISTENER_WAIT_MS + 1000);
+    return () => clearTimeout(t);
+  }, [reload]);
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg, paddingTop: insets.top }}>
@@ -130,6 +143,10 @@ export default function Home() {
         {data && data.missing > 0 ? (
           <Banner text={`⚠ ${data.missing} permission${data.missing > 1 ? 's' : ''} missing. Tap to open the setup checklist.`} onPress={() => router.push('/setup')} />
         ) : null}
+        {data?.dropped ? (
+          <Banner text="⚠ Android has stopped Paishe from reading app alerts. Tap to see how to turn it back on." onPress={() => router.push('/setup')} />
+        ) : null}
+        {error ? <Banner text={`⚠ Paishe could not read your data, so the figures here are not right. ${error}`} /> : null}
         {data?.scan?.status === 'SCANNING' ? (
           <Banner
             text={`Reading old messages: ${data.scan.checked.toLocaleString('en-IN')} of ${data.scan.total_estimate.toLocaleString('en-IN')}. Tap to see.`}
@@ -158,11 +175,12 @@ export default function Home() {
           <LeaderRow label="Earned" value={formatMoney(data?.t.earned ?? 0)} color={c.credit} />
           <LeaderRow label="Refunds" value={formatMoney(data?.t.refunds ?? 0)} color={c.refund} />
           <LeaderRow label="Kept" value={formatMoney(data?.t.kept ?? 0)} />
+          <UnderReview totals={data?.t} />
         </Ledger>
 
         <Row style={{ gap: 8, marginBottom: 8 }}>
-          <CountBox label="Pending" value={data?.n.pending ?? 0} onPress={() => router.push('/pending')} />
-          <CountBox label="Unclear SMS" value={data?.n.unrecognized ?? 0} onPress={() => router.push('/unrecognized')} />
+          <CountBox label="Pending" value={data?.pending ?? 0} onPress={() => router.push('/pending')} />
+          <CountBox label="Needs review" value={data?.review.total ?? 0} onPress={() => router.push('/review')} />
         </Row>
 
         <Ledger>

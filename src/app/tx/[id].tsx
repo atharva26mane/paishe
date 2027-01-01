@@ -2,8 +2,10 @@ import { router, Stack, useLocalSearchParams } from 'expo-router';
 import React from 'react';
 import { Alert, Pressable } from 'react-native';
 
+import { PaymentAlerts } from '../../components/Alerts';
 import { answerJson, TxForm } from '../../components/TxForm';
-import { Btn, Card, Screen, T } from '../../components/ui';
+import { Banner, Btn, Card, Screen, T } from '../../components/ui';
+import { alertsOf } from '../../lib/alerts';
 import { getTx } from '../../lib/db';
 import { dayLabel, time12 } from '../../lib/dates';
 import { headline } from '../../lib/money';
@@ -15,10 +17,14 @@ export default function TxEdit() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const txId = Number(id);
   const { c } = useTheme();
-  const { data: tx } = useData(() => getTx(txId), [txId]);
+  const { data, error, reload } = useData(async () => {
+    const tx = await getTx(txId);
+    return { tx, alerts: tx ? await alertsOf([tx.id]) : [] };
+  }, [txId]);
 
-  if (tx === undefined) return <Screen><T>Loading…</T></Screen>;
-  if (tx === null) return <Screen><T>This payment was deleted.</T></Screen>;
+  if (!data) return <Screen><T>{error ? `Could not open this payment. ${error}` : 'Loading…'}</T></Screen>;
+  const { tx, alerts } = data;
+  if (!tx) return <Screen><T>This payment was deleted.</T></Screen>;
 
   const info = [
     dayLabel(tx.occurred_at),
@@ -32,7 +38,7 @@ export default function TxEdit() {
     .join(' · ');
 
   const remove = () =>
-    Alert.alert('Delete this payment?', 'It is removed for good, with any split linked to it.', [
+    Alert.alert('Delete this payment?', 'It leaves all lists and totals, with any split linked to it. The same alert can not bring it back.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
@@ -57,9 +63,10 @@ export default function TxEdit() {
       />
       <T bold size={18} color={typeColor(c, tx.type)}>{headline(tx.type, tx.amount_paise, tx.merchant)}</T>
       <T sub size={12.5} style={{ marginTop: 2, marginBottom: 10 }}>{info}</T>
+      {tx.held ? <Banner text="Under review, so it is not counted yet. Tap to answer." onPress={() => router.push('/review')} /> : null}
 
       <TxForm
-        key={`${tx.id}-${tx.status}`}
+        key={txId}
         initial={tx}
         submitLabel="Save changes"
         requireComplete
@@ -68,17 +75,14 @@ export default function TxEdit() {
           router.back();
         }}
         details={
-          tx.raw_text || tx.upi_ref || tx.out_of_totals || (tx.merchant_raw && tx.merchant_raw !== tx.merchant) ? (
-            <Card>
-              <T semi sub size={12} style={{ marginBottom: 4 }}>
-                {tx.source === 'STATEMENT' ? 'Lines in the statement' : 'Original message'}
-              </T>
-              {tx.raw_text ? <T mono size={12}>{tx.raw_text}</T> : null}
-              {tx.upi_ref ? <T mono sub size={12}>Ref {tx.upi_ref}</T> : null}
-              {tx.out_of_totals ? <T sub size={12}>Left out of totals: failed and reversed</T> : null}
-              {tx.merchant_raw && tx.merchant_raw !== tx.merchant ? <T sub size={12}>Name in the {tx.source === 'STATEMENT' ? 'statement' : 'SMS'}: {tx.merchant_raw}</T> : null}
-            </Card>
-          ) : null
+          <>
+            {tx.out_of_totals || tx.category_skip ? (
+              <Card>
+                <T sub size={12}>Left out of totals: {tx.out_of_totals ? 'failed and reversed' : 'your own transfer or card bill'}</T>
+              </Card>
+            ) : null}
+            <PaymentAlerts alerts={alerts.filter((a) => a.source !== 'MANUAL')} onChanged={reload} />
+          </>
         }
       />
 

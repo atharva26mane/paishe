@@ -1,12 +1,12 @@
-import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
 import React, { useState } from 'react';
 import { ToastAndroid, View } from 'react-native';
 
 import { Btn, Card, Chip, Chips, Field, Row, Screen, T } from '../components/ui';
 import { buildCopyText, CopyTx } from '../lib/ai';
-import { categories, dues, listTransactions, q } from '../lib/db';
+import { categories, dues, listTransactions, q, setSetting } from '../lib/db';
 import { endOfDay, monthRange, parseYmd, startOfDay, weekRange, ymd } from '../lib/dates';
+import PaisheNative from '../lib/native';
 import { useTheme } from '../lib/theme';
 
 type Period = 'today' | 'week' | 'month' | 'custom';
@@ -34,7 +34,7 @@ export default function AiCopy() {
     const r = range();
     if (!r) return setErr('Dates must be YYYY-MM-DD, and From before To');
     const [txs, cats, srcs, they, me] = await Promise.all([
-      listTransactions({ from: r.from, to: r.to, limit: 5000 }),
+      listTransactions({ from: r.from, to: r.to }),
       categories('CATEGORY'),
       categories('SOURCE'),
       dues('THEY_OWE'),
@@ -54,6 +54,9 @@ export default function AiCopy() {
       category_name: t.category_name,
       need_want: t.need_want,
       note: t.note,
+      category_skip: t.category_skip,
+      out_of_totals: t.out_of_totals,
+      held: t.held,
       splits: byTx.get(t.id) ?? [],
     }));
     const text = buildCopyText({
@@ -65,7 +68,13 @@ export default function AiCopy() {
       theyOwe: they,
       iOwe: me,
     });
-    await Clipboard.setStringAsync(text);
+    try {
+      await PaisheNative.copySensitive(text);
+    } catch (e) {
+      return setErr(`Could not copy: ${String(e)}`);
+    }
+    // a reply to this copy can't be used after a later restore (see ai-paste)
+    await setSetting('ai_copied_at', String(Date.now()));
     ToastAndroid.show(`Copied ${rows.length} transaction${rows.length === 1 ? '' : 's'}`, ToastAndroid.SHORT);
     router.back();
   }

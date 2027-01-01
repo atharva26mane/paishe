@@ -1,4 +1,4 @@
-import { buildCopyText, parseNumber, parseReply } from '../ai';
+import { buildCopyText, parseNumber, parseReply, sameName } from '../ai';
 
 const CLEAN = `PAISHE-REPORT v1
 PERIOD|2026-12-01|2026-12-21
@@ -144,5 +144,39 @@ describe('buildCopyText', () => {
     const r = parseReply(t);
     expect(r.found).toBe(true);
     expect(r.period).toEqual({ from: '2026-12-01', to: '2026-12-01' });
+  });
+});
+
+describe('payments that are in no total', () => {
+  const base = { fromYmd: '2026-12-01', toYmd: '2026-12-31', categories: ['Food', 'My own accounts'], sources: [], theyOwe: [], iOwe: [] };
+  const tx = (id: number, type: 'DEBIT' | 'REFUND', paise: number, extra: object = {}) => ({
+    id, occurred_at: 0, type, amount_paise: paise, merchant: 'FAKE CAFE', category_name: null, need_want: null, note: null, splits: [], ...extra,
+  });
+
+  it('are marked, whatever the category is called, and the totals are given', () => {
+    const t = buildCopyText({
+      ...base,
+      txs: [
+        tx(1, 'DEBIT', 2000, { out_of_totals: 'REVERSED' }),
+        tx(2, 'REFUND', 2000, { out_of_totals: 'REVERSED' }),
+        tx(3, 'DEBIT', 500000, { category_name: 'My own accounts', category_skip: 1 }),
+        tx(4, 'DEBIT', 4500, { held: 1 }),
+        tx(5, 'DEBIT', 4500),
+      ],
+    });
+    const line = (id: number) => t.split('\n').find((l) => l.startsWith(`T${id} |`)) ?? '';
+    for (const id of [1, 2, 3, 4]) expect(line(id)).toContain('NOT COUNTED');
+    expect(line(5)).not.toContain('NOT COUNTED');
+    expect(t).toContain('Spent 45 | Earned 0 | Refunds 0 | Kept -45');
+  });
+
+  it('a category with | in its name comes back as the same category', () => {
+    const r = parseReply('PAISHE-REPORT v1\nTX|T1|Food | Office\nTX|T2|Food|\nCAT|Food | Office|450\nOWED|Ravi|300|\nEND');
+    expect(r.tx.map((x) => x.label)).toEqual(['Food | Office', 'Food']);
+    expect(r.cats).toEqual([{ name: 'Food | Office', amount: 45000 }]);
+    expect(r.owed).toEqual([{ friend: 'Ravi', amount: 30000 }]);
+    // the copy shows the name without the |, so the AI may send it back like that
+    expect(sameName('Food | Office', 'food Office')).toBe(true);
+    expect(sameName('Food', 'Food | Office')).toBe(false);
   });
 });

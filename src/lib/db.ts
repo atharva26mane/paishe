@@ -1,4 +1,5 @@
 import PaisheNative, { Row } from './native';
+import { Countable, sumTotals, Totals } from './totals';
 
 export type TxType = 'DEBIT' | 'CREDIT' | 'REFUND';
 
@@ -30,7 +31,12 @@ export type Tx = {
   category_by: string | null;
   /** 'REVERSED' = failed + reversed payment: left out of totals */
   out_of_totals: string | null;
+  /** 1 = under review (might be a repeat, or an unknown sender): shown, but not counted until he decides */
+  held: number;
 };
+
+/** A payment in a list: everything but the original message. */
+export type ListTx = Omit<Tx, 'raw_text'>;
 
 export type Cat = {
   id: number;
@@ -107,9 +113,32 @@ export function setJsonSetting(key: string, value: unknown) {
   return setSetting(key, JSON.stringify(value));
 }
 
-// ---------------- transactions ----------------
-export const TX_SELECT = `SELECT t.*, c.name AS category_name, c.skip_totals AS category_skip
-  FROM transactions t LEFT JOIN categories c ON c.id = t.category_id`;
+// ---------------- payments ----------------
+/**
+ * Always read the "payments" view, never the transactions table: the view leaves out deleted payments and
+ * ones joined into another. Only getTx and the review screen look behind it.
+ */
+const PAYMENTS = 'FROM payments t LEFT JOIN categories c ON c.id = t.category_id';
+const CATEGORY_COLS = 'c.name AS category_name, c.skip_totals AS category_skip';
+// the original message can be long, and no list shows it
+const LIST_COLS = `t.id, t.type, t.amount_paise, t.merchant, t.account_last4, t.upi_ref, t.balance_after_paise, t.source, t.sender,
+  t.occurred_at, t.created_at, t.category_id, t.need_want, t.note, t.status, t.suggested_role, t.merchant_raw, t.name_key, t.bank,
+  t.import_id, t.user_edited, t.category_by, t.out_of_totals, t.held`;
+
+export const TX_SELECT = `SELECT ${LIST_COLS}, ${CATEGORY_COLS} ${PAYMENTS}`;
+
+/** Payments with these ids, any number of them (SQLite takes at most 999 values at a time). */
+export async function txsByIds(ids: number[]): Promise<ListTx[]> {
+  return inParts(ids, (part) => q<ListTx>(`${TX_SELECT} WHERE t.id IN (${marks(part)})`, part));
+}
+
+export const marks = (list: unknown[]) => list.map(() => '?').join(',');
+
+export async function inParts<A, T>(list: A[], load: (part: A[]) => Promise<T[]>): Promise<T[]> {
+  const out: T[] = [];
+  for (let i = 0; i < list.length; i += 500) out.push(...(await load(list.slice(i, i + 500))));
+  return out;
+}
 
 export type TxFilter = {
   from?: number | null;
@@ -117,82 +146,62 @@ export type TxFilter = {
   type?: TxType | null;
   categoryId?: number | null;
   needWant?: 'NEED' | 'WANT' | null;
+  /** Waiting for details. Ones under review are asked about in Needs review first. */
   pendingOnly?: boolean;
-  limit?: number;
 };
 
-export async function listTransactions(f: TxFilter = {}): Promise<Tx[]> {
+/** Every payment that matches, newest first. Never cut short: the totals above the list are made from it. */
+export async function listTransactions(f: TxFilter = {}): Promise<ListTx[]> {
   const where: string[] = [];
   const args: unknown[] = [];
-  if (f.from != null) {
-    where.push('t.occurred_at >= ?');
-    args.push(f.from);
-  }
-  if (f.to != null) {
-    where.push('t.occurred_at <= ?');
-    args.push(f.to);
-  }
-  if (f.type) {
-    where.push('t.type = ?');
-    args.push(f.type);
-  }
-  if (f.categoryId != null) {
-    where.push('t.category_id = ?');
-    args.push(f.categoryId);
-  }
-  if (f.needWant) {
-    where.push('t.need_want = ?');
-    args.push(f.needWant);
-  }
-  if (f.pendingOnly) where.push("t.status = 'PENDING'");
-  const sql = `${TX_SELECT} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY t.occurred_at DESC, t.id DESC LIMIT ${f.limit ?? 1000}`;
-  return q<Tx>(sql, args);
+  const add = (sql: string, v: unknown) => {
+    where.push(sql);
+    args.push(v);
+  };
+  if (f.from != null) add('t.occurred_at >= ?', f.from);
+  if (f.to != null) add('t.occurred_at <= ?', f.to);
+  if (f.type) add('t.type = ?', f.type);
+  if (f.categoryId != null) add('t.category_id = ?', f.categoryId);
+  if (f.needWant) add('t.need_want = ?', f.needWant);
+  if (f.pendingOnly) where.push("t.status = 'PENDING' AND t.held = 0");
+  return q<ListTx>(`${TX_SELECT} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY t.occurred_at DESC, t.id DESC`, args);
 }
 
-export function getTx(id: number) {
-  return q1<Tx>(`${TX_SELECT} WHERE t.id = ?`, [id]);
+/** One payment. A payment that was joined into another opens that one; null if it was deleted. */
+export async function getTx(id: number): Promise<Tx | null> {
+  let at = id;
+  for (let i = 0; i < 20; i++) {
+    const r = await q1<{ merged_into: number | null }>('SELECT merged_into FROM transactions WHERE id=?', [at]);
+    if (!r || r.merged_into == null) break;
+    at = r.merged_into;
+  }
+  return q1<Tx>(`SELECT t.*, ${CATEGORY_COLS} ${PAYMENTS} WHERE t.id = ?`, [at]);
 }
 
 export function categories(kind: 'CATEGORY' | 'SOURCE') {
   return q<Cat>('SELECT * FROM categories WHERE kind=? ORDER BY sort_order, id', [kind]);
 }
 
-export async function counts() {
-  const r = await q1<{ pending: number; unrecognized: number }>(
-    `SELECT (SELECT COUNT(*) FROM transactions WHERE status='PENDING') AS pending,
-            (SELECT COUNT(*) FROM unrecognized WHERE status='OPEN') AS unrecognized`,
-  );
-  return r ?? { pending: 0, unrecognized: 0 };
+export async function pendingCount(): Promise<number> {
+  const r = await q1<{ n: number }>("SELECT COUNT(*) AS n FROM payments WHERE status='PENDING' AND held=0");
+  return r?.n ?? 0;
 }
 
-export type Totals = { spent: number; earned: number; refunds: number; kept: number; count: number };
-
-/**
- * Kept = Earned + Refunds - Spent. Left out: "Self transfer / Card bill" (skip_totals) and failed + reversed
- * payments (out_of_totals). Same rule as Insights (src/lib/insights.ts).
- */
+/** Totals for a date range, by the same rule as every other screen (src/lib/totals.ts). */
 export async function totals(from: number, to: number): Promise<Totals> {
-  const r = await q1<{ spent: number; earned: number; refunds: number; count: number }>(
-    `SELECT
-       COALESCE(SUM(CASE WHEN t.type='DEBIT' AND COALESCE(c.skip_totals,0)=0 AND t.out_of_totals IS NULL THEN t.amount_paise END),0) AS spent,
-       COALESCE(SUM(CASE WHEN t.type='CREDIT' AND COALESCE(c.skip_totals,0)=0 AND t.out_of_totals IS NULL THEN t.amount_paise END),0) AS earned,
-       COALESCE(SUM(CASE WHEN t.type='REFUND' AND COALESCE(c.skip_totals,0)=0 AND t.out_of_totals IS NULL THEN t.amount_paise END),0) AS refunds,
-       COUNT(*) AS count
-     FROM transactions t LEFT JOIN categories c ON c.id=t.category_id
-     WHERE t.occurred_at BETWEEN ? AND ?`,
-    [from, to],
+  return sumTotals(
+    await q<Countable>(`SELECT t.type, t.amount_paise, t.out_of_totals, t.held, c.skip_totals AS category_skip ${PAYMENTS} WHERE t.occurred_at BETWEEN ? AND ?`, [from, to]),
   );
-  const spent = r?.spent ?? 0;
-  const earned = r?.earned ?? 0;
-  const refunds = r?.refunds ?? 0;
-  return { spent, earned, refunds, kept: earned + refunds - spent, count: r?.count ?? 0 };
 }
 
 // ---------------- money owed ----------------
+/** A split of a payment that is under review isn't owed yet: the same payment may be there already. */
+export const OWED_COUNTS = 'settled_at IS NULL AND (origin_tx_id IS NULL OR origin_tx_id NOT IN (SELECT id FROM transactions WHERE held=1))';
+
 export function dues(direction: 'THEY_OWE' | 'I_OWE') {
   return q<Due>(
     `SELECT friend, SUM(amount_paise - paid_paise) AS due FROM owed
-     WHERE direction=? AND settled_at IS NULL GROUP BY friend COLLATE NOCASE
+     WHERE direction=? AND ${OWED_COUNTS} GROUP BY friend COLLATE NOCASE
      HAVING SUM(amount_paise - paid_paise) > 0 ORDER BY friend COLLATE NOCASE`,
     [direction],
   );
@@ -201,14 +210,20 @@ export function dues(direction: 'THEY_OWE' | 'I_OWE') {
 export async function owedTotals() {
   const r = await q1<{ theyOwe: number; iOwe: number }>(
     `SELECT
-      COALESCE((SELECT SUM(amount_paise - paid_paise) FROM owed WHERE direction='THEY_OWE' AND settled_at IS NULL),0) AS theyOwe,
-      COALESCE((SELECT SUM(amount_paise - paid_paise) FROM owed WHERE direction='I_OWE' AND settled_at IS NULL),0) AS iOwe`,
+      COALESCE((SELECT SUM(amount_paise - paid_paise) FROM owed WHERE direction='THEY_OWE' AND ${OWED_COUNTS}),0) AS theyOwe,
+      COALESCE((SELECT SUM(amount_paise - paid_paise) FROM owed WHERE direction='I_OWE' AND ${OWED_COUNTS}),0) AS iOwe`,
   );
   return r ?? { theyOwe: 0, iOwe: 0 };
 }
 
 export function splitsFor(txId: number) {
   return q<OwedRow>("SELECT * FROM owed WHERE origin_tx_id=? AND direction='THEY_OWE' ORDER BY id", [txId]);
+}
+
+/** The friend this payment settled money with, if any. */
+export async function settledWith(txId: number): Promise<string | null> {
+  const r = await q1<{ friend: string }>('SELECT o.friend FROM owed_payments p JOIN owed o ON o.id=p.owed_id WHERE p.tx_id=? ORDER BY p.id LIMIT 1', [txId]);
+  return r?.friend ?? null;
 }
 
 export function friendNames() {

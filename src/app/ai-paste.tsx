@@ -5,12 +5,19 @@ import { Pressable, View } from 'react-native';
 
 import { Bars } from '../components/Bars';
 import { Btn, Card, Field, Row, Screen, Section, T } from '../components/ui';
-import { parseReply, ParsedReport } from '../lib/ai';
-import { batch, Cat, categories, q, Tx, TX_SELECT } from '../lib/db';
+import { parseReply, ParsedReport, sameName } from '../lib/ai';
+import { batch, Cat, categories, getSetting, ListTx, txsByIds } from '../lib/db';
 import { formatMoney } from '../lib/money';
+import PaisheNative from '../lib/native';
 import { useTheme } from '../lib/theme';
 
-type Change = { tx: Tx; newName: string; target: Cat | null; newKind: 'CATEGORY' | 'SOURCE'; ticked: boolean };
+/** "CATEGORY|Food | Office" -> its two parts (the name may have | in it). */
+function splitKey(key: string): [string, string] {
+  const i = key.indexOf('|');
+  return [key.slice(0, i), key.slice(i + 1)];
+}
+
+type Change = { tx: ListTx; newName: string; target: Cat | null; newKind: 'CATEGORY' | 'SOURCE'; ticked: boolean };
 
 export default function AiPaste() {
   const { c } = useTheme();
@@ -32,22 +39,27 @@ export default function AiPaste() {
     const r = parseReply(input);
     if (!r.found) return setErr('No "PAISHE-REPORT v1" found. Copy the AI\'s whole reply and try again.');
     const [cats, srcs] = await Promise.all([categories('CATEGORY'), categories('SOURCE')]);
-    const ids = [...new Set(r.tx.map((t) => t.id))];
-    const txs = ids.length ? await q<Tx>(`${TX_SELECT} WHERE t.id IN (${ids.map(() => '?').join(',')})`, ids) : [];
     const warn: string[] = [];
+    // after a restore the same number can be another payment
+    const [copied, restored] = await Promise.all([getSetting('ai_copied_at'), getSetting('restored_at')]);
+    if (r.tx.length && Number(restored ?? 0) > Number(copied ?? 0)) {
+      warn.push('You restored a backup after making the copy this reply belongs to, so its category changes are left out. Use "Copy for AI" again.');
+      r.tx = [];
+    }
+    const txs = await txsByIds([...new Set(r.tx.map((t) => t.id))]);
     const list: Change[] = [];
     const unknown: Record<string, boolean> = {};
     for (const line of r.tx) {
       const tx = txs.find((t) => t.id === line.id);
       if (!tx) {
-        warn.push(`Unknown transaction id T${line.id} (skipped)`);
+        warn.push(`T${line.id} is not one of your payments (or was deleted or joined into another), skipped`);
         continue;
       }
       const kind = tx.type === 'DEBIT' ? 'CATEGORY' : 'SOURCE';
       const pool = kind === 'CATEGORY' ? cats : srcs;
-      const target = pool.find((x) => x.name.toLowerCase() === line.label.trim().toLowerCase()) ?? null;
+      const target = pool.find((x) => sameName(x.name, line.label)) ?? null;
       if (!target) {
-        const other = (kind === 'CATEGORY' ? srcs : cats).some((x) => x.name.toLowerCase() === line.label.trim().toLowerCase());
+        const other = (kind === 'CATEGORY' ? srcs : cats).some((x) => sameName(x.name, line.label));
         warn.push(
           other
             ? `T${line.id}: "${line.label}" is a ${kind === 'CATEGORY' ? 'source' : 'category'}, not a ${kind === 'CATEGORY' ? 'debit category' : 'credit source'}`
@@ -74,7 +86,7 @@ export default function AiPaste() {
       // add new categories the user said yes to
       for (const [key, yes] of Object.entries(newCats)) {
         if (!yes) continue;
-        const [kind, name] = key.split('|');
+        const [kind, name] = splitKey(key);
         stmts.push({
           sql: 'INSERT OR IGNORE INTO categories(kind,name,sort_order,skip_totals) VALUES(?,?,(SELECT COALESCE(MAX(sort_order),0)+1 FROM categories WHERE kind=?),0)',
           args: [kind, name, kind],
@@ -88,13 +100,13 @@ export default function AiPaste() {
         let target = ch.target;
         if (!target) {
           if (!newCats[`${ch.newKind}|${ch.newName}`]) continue;
-          target = (ch.newKind === 'CATEGORY' ? cats : srcs).find((x) => x.name.toLowerCase() === ch.newName.toLowerCase()) ?? null;
+          target = (ch.newKind === 'CATEGORY' ? cats : srcs).find((x) => sameName(x.name, ch.newName)) ?? null;
         } else if (!ch.ticked) continue;
         if (!target) continue;
         // Pending stays Pending only if Need/Want is still missing (debits).
         const complete = ch.tx.type === 'DEBIT' ? !!ch.tx.need_want || !!target.skip_totals : true;
         updates.push({
-          sql: "UPDATE transactions SET category_id=?, status=?, updated_at=?, category_by='AI' WHERE id=?",
+          sql: "UPDATE transactions SET category_id=?, status=?, updated_at=?, category_by='AI' WHERE id=? AND deleted_at IS NULL AND merged_into IS NULL",
           args: [target.id, complete ? 'DONE' : ch.tx.status === 'IMPORTED' ? 'IMPORTED' : 'PENDING', Date.now(), ch.tx.id],
         });
         applied++;
@@ -119,6 +131,7 @@ export default function AiPaste() {
         ],
       });
       await batch(updates);
+      await PaisheNative.refresh();
       router.replace('/(tabs)/reports');
     } catch (e) {
       setErr(String(e));
@@ -223,7 +236,7 @@ export default function AiPaste() {
             <>
               <Section title="Names not in your list" />
               {Object.keys(newCats).map((key) => {
-                const [kind, name] = key.split('|');
+                const [kind, name] = splitKey(key);
                 const yes = newCats[key];
                 return (
                   <Card key={key}>

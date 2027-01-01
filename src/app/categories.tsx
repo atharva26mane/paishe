@@ -3,6 +3,7 @@ import { Alert, View } from 'react-native';
 
 import { Btn, Card, Chip, Chips, Field, Row, Screen, T } from '../components/ui';
 import { batch, Cat, categories, q1, run } from '../lib/db';
+import PaisheNative from '../lib/native';
 import { useTheme } from '../lib/theme';
 import { useData } from '../lib/useData';
 
@@ -32,6 +33,10 @@ function Item({ cat, list, onDone }: { cat: Cat; list: Cat[]; onDone: () => void
   }
 
   function remove() {
+    // without it, the money he moved between his own accounts would count as spent from then on
+    if (cat.skip_totals) {
+      return Alert.alert(`"${cat.name}" can't be deleted`, 'Paishe uses it to leave your own transfers and card bills out of Spent and Earned. You can rename it.');
+    }
     Alert.alert(`Delete "${cat.name}"?`, 'Payments that use it will have no category (they keep everything else).', [
       { text: 'Cancel', style: 'cancel' },
       {
@@ -39,9 +44,11 @@ function Item({ cat, list, onDone }: { cat: Cat; list: Cat[]; onDone: () => void
         style: 'destructive',
         onPress: async () => {
           await batch([
-            { sql: 'UPDATE transactions SET category_id=NULL WHERE category_id=?', args: [cat.id] },
+            { sql: 'UPDATE transactions SET category_id=NULL, category_by=NULL WHERE category_id=?', args: [cat.id] },
+            { sql: 'DELETE FROM name_rules WHERE category_id=?', args: [cat.id] },
             { sql: 'DELETE FROM categories WHERE id=?', args: [cat.id] },
           ]);
+          await PaisheNative.refresh();
           onDone();
         },
       },
