@@ -1,11 +1,11 @@
-import { Directory, File } from 'expo-file-system';
+import { File } from 'expo-file-system';
 import React, { useState } from 'react';
 import { Alert, ToastAndroid } from 'react-native';
 
 import { Btn, Card, Screen, Section, T } from '../components/ui';
-import { Backup, BackupSummary, backupFileName, buildBackup, readBackup, restoreStatements } from '../lib/backup';
-import { batch } from '../lib/db';
-import { dayLabel } from '../lib/dates';
+import { assertComplete, Backup, BackupSummary, backupFileName, buildBackup, readBackup, restoreBackup } from '../lib/backup';
+import { dayLabel, time12 } from '../lib/dates';
+import { saveTextFile } from '../lib/files';
 import PaisheNative from '../lib/native';
 import { useTheme } from '../lib/theme';
 
@@ -13,23 +13,26 @@ export default function BackupScreen() {
   const { c } = useTheme();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+  const [failed, setFailed] = useState(false);
+  const [restoredAt, setRestoredAt] = useState(() => PaisheNative.lastRestoreAt());
+
+  function say(text: string, problem = false) {
+    setMsg(text);
+    setFailed(problem);
+  }
   const [pending, setPending] = useState<{ backup: Backup; summary: BackupSummary } | null>(null);
 
   async function exportBackup() {
     setMsg('');
     setBusy(true);
     try {
-      const dir = await Directory.pickDirectoryAsync();
       const b = await buildBackup();
       const name = backupFileName();
-      const f = dir.createFile(name, 'application/json');
-      await f.write(JSON.stringify(b));
-      const n = b.tables.transactions?.length ?? 0;
-      setMsg(`Saved ${name} with ${n} transactions.`);
+      if (!(await saveTextFile(name, 'application/json', JSON.stringify(b)))) return;
+      say(`Saved ${name} with ${readBackup(JSON.stringify(b), b.schemaVersion).summary.transactions} payments.`);
       ToastAndroid.show('Backup saved', ToastAndroid.SHORT);
     } catch (e) {
-      const s = String(e);
-      if (!/cancel/i.test(s)) setMsg(`Backup failed: ${s}`);
+      say(`Backup failed: ${String(e)}`, true);
     } finally {
       setBusy(false);
     }
@@ -41,21 +44,23 @@ export default function BackupScreen() {
       const r = await File.pickFileAsync({ mimeTypes: ['application/json', 'text/plain', '*/*'] });
       if (r.canceled || !r.result) return;
       const text = await r.result.text();
-      setPending(readBackup(text, PaisheNative.schemaVersion()));
+      const b = readBackup(text, PaisheNative.schemaVersion());
+      assertComplete(b.backup);
+      setPending(b);
     } catch (e) {
-      setMsg(String(e instanceof Error ? e.message : e));
+      say(String(e instanceof Error ? e.message : e), true);
     }
   }
 
   function confirmImport() {
     if (!pending) return;
-    Alert.alert('Replace all your data?', 'Everything in Paishe now will be deleted and replaced by this backup.', [
+    Alert.alert('Replace all your data?', 'Everything in Paishe now will be replaced by this backup.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Continue',
         style: 'destructive',
         onPress: () =>
-          Alert.alert('Are you sure?', 'This cannot be undone. Export a backup first if you are not sure.', [
+          Alert.alert('Are you sure?', 'Paishe keeps a copy of what is there now on this phone, so you can go back. To be extra safe, export a backup first.', [
             { text: 'Cancel', style: 'cancel' },
             {
               text: 'Yes, replace',
@@ -63,12 +68,12 @@ export default function BackupScreen() {
               onPress: async () => {
                 setBusy(true);
                 try {
-                  await batch(restoreStatements(pending.backup));
-                  await PaisheNative.rescheduleReminders();
-                  setMsg(`Restored ${pending.summary.transactions} transactions.`);
+                  await restoreBackup(pending.backup);
+                  setRestoredAt(PaisheNative.lastRestoreAt());
+                  say(`Restored ${pending.summary.transactions} payments.`);
                   setPending(null);
                 } catch (e) {
-                  setMsg(`Import failed, nothing was changed: ${String(e)}`);
+                  say(`Import failed, nothing was changed: ${String(e instanceof Error ? e.message : e)}`, true);
                 } finally {
                   setBusy(false);
                 }
@@ -79,11 +84,33 @@ export default function BackupScreen() {
     ]);
   }
 
+  function goBack() {
+    Alert.alert('Go back to before the last restore?', 'Everything in Paishe now will be replaced by what was there before. This can be undone the same way.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Go back',
+        style: 'destructive',
+        onPress: async () => {
+          setBusy(true);
+          try {
+            await PaisheNative.undoRestore();
+            setRestoredAt(PaisheNative.lastRestoreAt());
+            say('Your data from before the restore is back.');
+          } catch (e) {
+            say(`Could not go back, nothing was changed: ${String(e instanceof Error ? e.message : e)}`, true);
+          } finally {
+            setBusy(false);
+          }
+        },
+      },
+    ]);
+  }
+
   return (
     <Screen>
       <Section title="Export" />
       <Card>
-        <T size={14}>Saves everything (payments, categories, money owed, reports, settings) as one file in a folder you pick.</T>
+        <T size={14}>Saves everything (payments, original alerts, categories, money owed, reports, settings) as one file in a folder you pick. The file is not locked: anyone who has it can read it.</T>
         <Btn title="Export backup" primary onPress={exportBackup} disabled={busy} style={{ marginTop: 8 }} />
       </Card>
       <Section title="Import" />
@@ -94,7 +121,7 @@ export default function BackupScreen() {
       {pending ? (
         <Card>
           <T bold>Backup contents</T>
-          <T>{pending.summary.transactions} transactions</T>
+          <T>{pending.summary.transactions} payments (deleted and joined ones included)</T>
           {pending.summary.from != null && pending.summary.to != null ? (
             <T>
               From {dayLabel(pending.summary.from)} to {dayLabel(pending.summary.to)}
@@ -104,7 +131,15 @@ export default function BackupScreen() {
           <Btn title="Cancel" onPress={() => setPending(null)} style={{ marginTop: 8 }} />
         </Card>
       ) : null}
-      {msg ? <T bold color={/failed|not/i.test(msg) ? c.danger : c.credit}>{msg}</T> : null}
+      {restoredAt ? (
+        <Card>
+          <T size={14}>
+            Last restore: {dayLabel(restoredAt)}, {time12(restoredAt)}. What was in Paishe before it is still on this phone.
+          </T>
+          <Btn title="Go back to before it" onPress={goBack} disabled={busy} style={{ marginTop: 8 }} />
+        </Card>
+      ) : null}
+      {msg ? <T bold color={failed ? c.danger : c.credit}>{msg}</T> : null}
     </Screen>
   );
 }
