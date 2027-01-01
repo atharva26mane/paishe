@@ -3,6 +3,7 @@ package expo.modules.paishenative.core
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.util.Log
 import expo.modules.paishenative.history.Schema
 import java.io.File
 
@@ -45,9 +46,37 @@ class PaisheDb private constructor(context: Context, path: String) :
 
     fun get(context: Context): SQLiteDatabase {
       val h = helper ?: synchronized(this) {
-        helper ?: PaisheDb(context.applicationContext, path(context)).also { helper = it }
+        helper ?: run {
+          copyBeforeUpgrade(context.applicationContext)
+          PaisheDb(context.applicationContext, path(context)).also { helper = it }
+        }
       }
       return h.writableDatabase
+    }
+
+    /**
+     * "Backup first": a copy of the database as the earlier version left it, before an update changes it.
+     * files/backups/before-update-from-v3.db, never leaves the phone. A copy from a first try is kept.
+     * If the copy can't be made (no space), the upgrade still runs: it is one transaction and only adds.
+     */
+    private fun copyBeforeUpgrade(app: Context) {
+      val file = File(path(app))
+      if (!file.exists() || file.length() == 0L) return
+      try {
+        val version = SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+          // everything still in the -wal file goes into the main one, so copying that is enough
+          if (db.version in 1 until SCHEMA_VERSION) db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+          db.version
+        }
+        if (version !in 1 until SCHEMA_VERSION) return
+        val copy = File(File(app.filesDir, "backups").apply { mkdirs() }, "before-update-from-v$version.db")
+        if (copy.exists()) return
+        val part = File(copy.path + ".part")
+        file.copyTo(part, overwrite = true)
+        part.renameTo(copy)
+      } catch (t: Throwable) {
+        Log.e("PaisheDb", "copy before upgrade failed", t)
+      }
     }
 
     /** Used by backup import: close so the file can be replaced, next get() reopens. */
