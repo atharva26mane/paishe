@@ -352,6 +352,35 @@ class HistoryStoreTest {
   }
 
   @Test
+  fun `a rule picked before the names were joined still counts after`() {
+    val food = catId("Food")
+    store.applyNameRule("fake mart", "CATEGORY", food, false)
+    store.joinNames(listOf("fake mart", "fake mart ltd"), "fake mart ltd", "Fake Mart Ltd")
+    assertEquals(food, store.ruleCategory("fake mart", "CATEGORY"))
+    assertEquals(food, store.ruleCategory("fake mart ltd", "CATEGORY"))
+    // joined into yet another name
+    store.joinNames(listOf("fake mart ltd", "fm"), "fm", "FM")
+    assertEquals(food, store.ruleCategory("fake mart", "CATEGORY"))
+    // the chosen name's own rule is never replaced
+    val travel = catId("Travel")
+    store.applyNameRule("other", "CATEGORY", travel, false)
+    store.joinNames(listOf("fm", "other"), "other", "Other")
+    assertEquals(travel, store.ruleCategory("fake mart", "CATEGORY"))
+    store.unjoin("other")
+    assertEquals(food, store.ruleCategory("fake mart", "CATEGORY"))
+  }
+
+  @Test
+  fun `picking a category works for payments whose category was deleted`() {
+    val food = catId("Food")
+    db.exec(
+      "INSERT INTO transactions(type,amount_paise,merchant,name_key,source,occurred_at,created_at,updated_at,status,category_id,category_by,user_edited) " +
+        "VALUES('DEBIT',100,'FAKE','fake','SMS',1,1,1,'DONE',NULL,'HAND',1)",
+    )
+    assertEquals(1, store.applyNameRule("fake", "CATEGORY", food, false))
+  }
+
+  @Test
   fun `a pending live payment that the rule completes leaves Pending`() {
     val salary = catId("Salary")
     db.exec(
@@ -419,7 +448,7 @@ class HistoryStoreTest {
     assertEquals("NEED", a.s("need_want"))
     assertEquals("DONE", a.s("status"))
     assertEquals("SBI", a.s("bank"))
-    assertEquals("hungerbox", a.s("name_key"))
+    assertEquals("snackbox", a.s("name_key"))
     assertEquals("HAND", a.s("category_by"))
     assertEquals("Cash", old.one("SELECT bank FROM transactions WHERE id=2")!!.s("bank"))
     assertNotNull(old.one("SELECT format_key FROM unrecognized")!!.s("format_key"))

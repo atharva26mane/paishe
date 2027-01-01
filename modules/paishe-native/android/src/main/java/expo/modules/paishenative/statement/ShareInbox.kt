@@ -1,6 +1,7 @@
 package expo.modules.paishenative.statement
 
 import android.app.Activity
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -35,6 +36,14 @@ object ShareInbox {
     // Sharing the same file again (to import it again) must work, so the link itself is not remembered.
     intent.action = null
     val app = ctx.applicationContext
+    // Another app may only hand over its own files. A file:// link or a link to one of Paishe's own
+    // providers would make Paishe read its own private files for it.
+    if (uri.scheme != ContentResolver.SCHEME_CONTENT || uri.authority.orEmpty().substringAfterLast('@').startsWith(app.packageName)) {
+      pendingPath = null
+      pendingError = "CANT_OPEN"
+      listener?.invoke()
+      return
+    }
     Thread {
       try {
         pendingPath = StatementFiles.copyIn(app, uri)

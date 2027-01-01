@@ -34,6 +34,10 @@ class PaisheStatementModule : Module() {
 
     OnCreate {
       ShareInbox.listener = { sendEvent("onStatementShared", mapOf<String, Any?>()) }
+      try {
+        StatementFiles.clearOld(context)
+      } catch (_: Throwable) {
+      }
     }
 
     OnDestroy {

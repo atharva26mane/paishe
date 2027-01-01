@@ -369,7 +369,7 @@ class HistoryStore(val db: SqlDb, private val clock: () -> Long = { System.curre
     if (skip || categoryId == null) return@tx 0
     val typeSql = if (kind == "CATEGORY") "type='DEBIT'" else "type IN ('CREDIT','REFUND')"
     val eff = effKey("transactions")
-    val where = "$eff=? AND $typeSql AND (category_by IS NULL OR category_by='RULE') AND deleted_at IS NULL AND merged_into IS NULL"
+    val where = "$eff=? AND $typeSql AND (category_id IS NULL OR category_by IS NULL OR category_by='RULE') AND deleted_at IS NULL AND merged_into IS NULL"
     val n = db.update("UPDATE transactions SET category_id=?, category_by='RULE', updated_at=? WHERE $where", categoryId, clock(), key)
     // a Pending payment that is now complete leaves Pending (same rule as the popup)
     db.exec(
@@ -397,6 +397,17 @@ class HistoryStore(val db: SqlDb, private val clock: () -> Long = { System.curre
   fun joinNames(keys: List<String>, mainKey: String, groupName: String) = db.tx {
     val all = (keys + mainKey).distinct()
     val now = clock()
+    // A category he picked for one of the names stays the rule for the joined name (the newest one, if
+    // several have one). The name's own rule is left in place, for when he un-joins.
+    val ruleKeys = all.flatMap { listOf(it, effectiveKey(it)!!) }.distinct()
+    for (kind in listOf("CATEGORY", "SOURCE")) {
+      if (db.one("SELECT 1 AS x FROM name_rules WHERE name_key=? AND kind=?", mainKey, kind) != null) continue
+      ruleKeys.mapNotNull { db.one("SELECT category_id, skip, updated_at FROM name_rules WHERE name_key=? AND kind=?", it, kind) }
+        .maxByOrNull { it.l("updated_at") ?: 0 }
+        ?.let {
+          db.exec("INSERT INTO name_rules(name_key,kind,category_id,skip,updated_at) VALUES(?,?,?,?,?)", mainKey, kind, it.l("category_id"), it.l("skip"), it.l("updated_at"))
+        }
+    }
     // names already in one of these groups move along
     for (k in all) db.exec("UPDATE name_joins SET group_key=?, group_name=? WHERE group_key=?", mainKey, groupName, k)
     for (k in all) db.exec("INSERT OR REPLACE INTO name_joins(member_key,group_key,group_name,created_at) VALUES(?,?,?,?)", k, mainKey, groupName, now)

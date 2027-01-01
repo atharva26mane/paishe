@@ -14,7 +14,7 @@ import java.util.Locale
  * common bank words are blanked, as are all numbers.
  */
 object AlertExport {
-  fun text(db: SqlDb, limit: Int = 2000): String {
+  fun text(db: SqlDb, limit: Int = 50_000): String {
     val labels = HashMap<String, String>()
     val counts = HashMap<String, Int>()
     fun label(kind: String, value: String?): String {

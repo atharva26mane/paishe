@@ -171,7 +171,7 @@ object LocalBackup {
   fun make(context: Context, importId: Long): String? {
     val app = context.applicationContext
     val dir = File(app.filesDir, "backups").apply { mkdirs() }
-    val stamp = SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date())
+    val stamp = SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US).format(Date())
     val file = File(dir, "before-import-$importId-$stamp.db")
     if (file.exists()) file.delete()
     val db = PaisheDb.get(app)

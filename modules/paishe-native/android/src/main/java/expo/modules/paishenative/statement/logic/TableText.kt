@@ -1,6 +1,8 @@
 package expo.modules.paishenative.statement.logic
 
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.zip.ZipInputStream
 import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Element
@@ -15,6 +17,15 @@ enum class FileKind { PDF, XLSX, LOCKED_OFFICE, CSV, UNKNOWN }
 /** One line of the file: its number (1-based) and its cells, left to right. */
 data class TextRow(val lineNo: Int, val cells: List<String>, val page: Int = 1) {
   val text: String get() = cells.joinToString(" ")
+}
+
+object PrivateFiles {
+  /** True only for a file directly inside [dir]. "../" and links that lead out of it don't count. */
+  fun isIn(dir: File, path: String): Boolean = try {
+    File(path).canonicalFile.parentFile == dir.canonicalFile
+  } catch (_: Exception) {
+    false
+  }
 }
 
 object FileSniff {
@@ -72,16 +83,30 @@ object Csv {
 }
 
 object Xlsx {
-  /** Reads the first sheet. Numbers stay as written (dates as Excel serial numbers). */
-  fun read(bytes: ByteArray): List<TextRow> {
+  /** A real statement unpacks to a few MB at most. A small file can be made to unpack to gigabytes. */
+  const val MAX_UNPACKED = 50L * 1024 * 1024
+
+  /** Reads the first sheet. Numbers stay as written (dates as Excel serial numbers). Throws "TOO_BIG". */
+  fun read(bytes: ByteArray, maxUnpacked: Long = MAX_UNPACKED): List<TextRow> {
+    var unpacked = 0L
     val files = HashMap<String, ByteArray>()
     ZipInputStream(ByteArrayInputStream(bytes)).use { z ->
       while (true) {
         val e = z.nextEntry ?: break
         val n = e.name
-        if (n == "xl/sharedStrings.xml" || n == "xl/workbook.xml" || n == "xl/_rels/workbook.xml.rels" ||
+        val wanted = n == "xl/sharedStrings.xml" || n == "xl/workbook.xml" || n == "xl/_rels/workbook.xml.rels" ||
           n.startsWith("xl/worksheets/sheet")
-        ) files[n] = z.readBytes()
+        // parts that aren't needed are unpacked too (a zip stream can't skip them), so they count as well
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        while (true) {
+          val got = z.read(buf)
+          if (got < 0) break
+          unpacked += got
+          if (unpacked > maxUnpacked) throw IllegalArgumentException("TOO_BIG")
+          if (wanted) out.write(buf, 0, got)
+        }
+        if (wanted) files[n] = out.toByteArray()
       }
     }
     val shared = files["xl/sharedStrings.xml"]?.let { sharedStrings(it) } ?: emptyList()

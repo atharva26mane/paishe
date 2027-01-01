@@ -1,14 +1,18 @@
 package expo.modules.paishenative
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PersistableBundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.WindowManager
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.paishenative.core.AndroidSqlDb
@@ -23,8 +27,10 @@ import expo.modules.paishenative.core.PaisheDb
 import expo.modules.paishenative.core.Pipeline
 import expo.modules.paishenative.core.Reminders
 import expo.modules.paishenative.core.Repo
+import expo.modules.paishenative.backup.RestoreRunner
 import expo.modules.paishenative.listener.PaisheNotificationListener
 import expo.modules.paishenative.history.Preview
+import expo.modules.paishenative.history.Restore
 import expo.modules.paishenative.logic.Sources
 import expo.modules.paishenative.scan.LocalBackup
 import expo.modules.paishenative.scan.ScanRunner
@@ -82,6 +88,39 @@ class PaisheNativeModule : Module() {
       true
     }
 
+    /** Several reads at one moment in time (nothing can be saved in between), for a backup. */
+    AsyncFunction("dbSnapshot") { queries: List<String> ->
+      val db = PaisheDb.get(context)
+      db.beginTransaction()
+      try {
+        queries.map { DbBridge.query(db, it, emptyList()) }
+      } finally {
+        db.endTransaction()
+      }
+    }
+
+    // ---------------- restore ----------------
+
+    /**
+     * Replaces everything with a backup made by schema [version]. Makes a safety copy first. If anything
+     * is wrong with the backup it throws and nothing has changed.
+     */
+    AsyncFunction("restoreBackup") { version: Double, statements: List<Map<String, Any?>> ->
+      RestoreRunner.restore(
+        context, version.toInt(),
+        statements.map { s -> Restore.Statement(s["sql"] as String, (s["args"] as? List<*> ?: emptyList<Any?>()).map { whole(it) }) },
+      )
+      true
+    }
+
+    /** When the last restore was done, while it can still be undone. */
+    Function("lastRestoreAt") { RestoreRunner.lastCopyAt(context)?.toDouble() }
+
+    AsyncFunction("undoRestore") {
+      RestoreRunner.goBack(context)
+      true
+    }
+
     Function("dbPath") { PaisheDb.path(context) }
 
     Function("schemaVersion") { PaisheDb.SCHEMA_VERSION }
@@ -111,6 +150,13 @@ class PaisheNativeModule : Module() {
       )
       Pipeline.afterChange(context, "saved")
       id.toDouble()
+    }
+
+    /** A missing name typed in Needs review. */
+    AsyncFunction("setName") { id: Double, name: String ->
+      val ok = Repo(context).ledger.answers.setName(id.toLong(), name.trim())
+      Pipeline.afterChange(context, "saved")
+      ok
     }
 
     AsyncFunction("deleteTx") { id: Double ->
@@ -284,6 +330,28 @@ class PaisheNativeModule : Module() {
       true
     }
 
+    // ---------------- privacy ----------------
+
+    /** Clipboard text marked sensitive: Android 13+ doesn't show it in its preview, and keyboards shouldn't keep it. */
+    AsyncFunction("copySensitive") { text: String ->
+      val cm = context.getSystemService(ClipboardManager::class.java) ?: throw IllegalStateException("No clipboard")
+      val clip = ClipData.newPlainText("Paishe", text)
+      clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+      cm.setPrimaryClip(clip)
+      true
+    }
+
+    /** Hides the app's picture in the recent-apps list while the lock is on. His own screenshots still work (Android 13+). */
+    AsyncFunction("hideInRecents") { hide: Boolean ->
+      val activity = appContext.currentActivity
+      activity?.runOnUiThread {
+        if (Build.VERSION.SDK_INT >= 33) activity.setRecentsScreenshotEnabled(!hide)
+        else if (hide) activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+      }
+      activity != null
+    }
+
     // ---------------- permissions / setup ----------------
 
     Function("getStatus") {
@@ -330,6 +398,7 @@ class PaisheNativeModule : Module() {
           Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName),
           Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri),
         )
+        "security" -> listOf(Intent(Settings.ACTION_SECURITY_SETTINGS))
         "battery" -> listOf(
           Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkgUri),
           Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
@@ -382,7 +451,15 @@ class PaisheNativeModule : Module() {
     "earned" to p.earned.toDouble(),
     "refunds" to p.refunds.toDouble(),
     "leftOut" to p.leftOut.toDouble(),
+    "toReview" to p.toReview.toDouble(),
   )
+
+  /** Numbers from JS arrive as doubles; whole ones are stored as whole numbers. */
+  private fun whole(v: Any?): Any? = when (v) {
+    is Double -> if (v % 1.0 == 0.0 && kotlin.math.abs(v) < 9.0e15) v.toLong() else v
+    is Int -> v.toLong()
+    else -> v
+  }
 
   private fun isListenerEnabled(ctx: Context): Boolean {
     val flat = Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners") ?: return false

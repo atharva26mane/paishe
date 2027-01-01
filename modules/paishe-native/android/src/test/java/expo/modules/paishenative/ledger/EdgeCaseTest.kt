@@ -407,6 +407,20 @@ class EdgeCaseTest {
     }
   }
 
+  @Test fun `a name typed in Needs review is kept and nothing else changes`() {
+    val w = World()
+    val id = w.sms("Dear Customer, Your A/C XXXXX1111 has a debit by transfer of Rs 1,250.00 on 12Jan27. -SBI").txId!!
+    val before = w.tx(id)
+    assertTrue(w.ledger.answers.setName(id, "Fake Landlord"))
+    val now = w.tx(id)
+    assertEquals("Fake Landlord", now["merchant"])
+    assertEquals("fake landlord", now["name_key"])
+    val may = setOf("merchant", "name_key", "user_edited", "updated_at")
+    assertEquals(before - may, now - may)
+    w.ledger.answers.delete(id)
+    assertTrue(!w.ledger.answers.setName(id, "Too Late"))
+  }
+
   @Test fun `the export hides names, account digits and ref numbers`() {
     val w = World()
     w.sms(sms, NOON)

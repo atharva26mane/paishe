@@ -7,6 +7,7 @@ import expo.modules.paishenative.statement.logic.FileKind
 import expo.modules.paishenative.statement.logic.FileSniff
 import expo.modules.paishenative.statement.logic.PdfLines
 import expo.modules.paishenative.statement.logic.PdfPiece
+import expo.modules.paishenative.statement.logic.PrivateFiles
 import expo.modules.paishenative.statement.logic.RowStatus
 import expo.modules.paishenative.statement.logic.StatementApp
 import expo.modules.paishenative.statement.logic.StatementMatch
@@ -80,6 +81,25 @@ class TableTextTest {
     assertEquals(listOf("46013", "45.5", "Tea Stall"), rows[1].cells)
     assertEquals(2, rows[1].lineNo)
     assertEquals(listOf("x"), rows[2].cells)
+  }
+
+  @Test fun aSmallFileThatUnpacksToTooMuchIsRefused() {
+    for (part in listOf("xl/worksheets/sheet1.xml", "docProps/junk.bin")) {
+      val bomb = zip(part to "0".repeat(3_000_000))
+      assertTrue(bomb.size < 50_000)
+      val e = org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { Xlsx.read(bomb, maxUnpacked = 2_000_000) }
+      assertEquals("TOO_BIG", e.message)
+    }
+  }
+
+  @Test fun onlyFilesInTheStatementFolderAreOpened() {
+    val dir = java.nio.file.Files.createTempDirectory("statements").toFile()
+    assertTrue(PrivateFiles.isIn(dir, "$dir/in-1.pdf"))
+    assertFalse(PrivateFiles.isIn(dir, "$dir/../SQLite/paishe.db"))
+    assertFalse(PrivateFiles.isIn(dir, "/data/data/com.paishe.app/files/SQLite/paishe.db"))
+    assertFalse(PrivateFiles.isIn(dir, "$dir-other/in-1.pdf"))
+    assertFalse(PrivateFiles.isIn(dir, ""))
+    dir.delete()
   }
 
   @Test fun pdfPiecesBecomeLinesAndCells() {

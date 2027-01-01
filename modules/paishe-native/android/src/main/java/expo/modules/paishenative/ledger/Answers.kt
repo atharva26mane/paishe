@@ -52,6 +52,17 @@ class Answers(private val ledger: Ledger) {
     true
   }
 
+  /** He types a missing name in Needs review. Nothing else about the payment changes. */
+  fun setName(txId: Long, name: String): Boolean = db.tx {
+    val id = ledger.current(txId)
+    db.one("SELECT id FROM transactions WHERE id=? AND deleted_at IS NULL", id) ?: return@tx false
+    db.exec(
+      "UPDATE transactions SET merchant=?, name_key=?, user_edited=1, updated_at=? WHERE id=?",
+      name, Names.key(Names.clean(name) ?: name), ledger.clock(), id,
+    )
+    true
+  }
+
   private data class Due(val id: Long, val friend: String, val amount: Long, val paid: Long)
 
   /** Friends owe me their share (debits only). What they already paid back stays paid. */
