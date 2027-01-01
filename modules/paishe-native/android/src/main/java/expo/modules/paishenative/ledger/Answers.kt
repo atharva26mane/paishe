@@ -131,11 +131,15 @@ class Answers(private val ledger: Ledger) {
     db.exec("DELETE FROM owed_payments WHERE tx_id=?", txId)
   }
 
-  /** Apply [amount] to the friend's open rows, oldest first. Returns how much was applied. */
+  /**
+   * Apply [amount] to the friend's open rows, oldest first. Returns how much was applied. A split of a
+   * payment under review isn't in the sum he is shown, so it comes last.
+   */
   fun settle(direction: String, friend: String, amount: Long, txId: Long?, now: Long): Long = db.tx {
     var left = amount
     val rows = db.query(
-      "SELECT id, amount_paise, paid_paise FROM owed WHERE direction=? AND friend=? COLLATE NOCASE AND settled_at IS NULL ORDER BY created_at, id",
+      "SELECT id, amount_paise, paid_paise FROM owed WHERE direction=? AND friend=? COLLATE NOCASE AND settled_at IS NULL " +
+        "ORDER BY COALESCE((SELECT held FROM transactions t WHERE t.id=origin_tx_id),0), created_at, id",
       direction, friend,
     )
     for (r in rows) {

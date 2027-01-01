@@ -429,4 +429,16 @@ class EdgeCaseTest {
     for (secret in listOf(ref, "1111", "FAKE TEA", "Secretperson", "secretperson")) assertTrue("$secret leaked:\n$out", !out.contains(secret))
     assertTrue(out, out.contains("ref ref1") && out.contains("same ref number"))
   }
+
+  @Test fun `settling pays what he is shown, not the split of a payment under review`() {
+    val w = World()
+    // an old double: both filled in with the same split, the one under review from an earlier minute
+    w.notif(paid("90", "Fake Cinema"), NOON)
+    w.sms(sbi("90.00", "FAKE CINEMA", "700000000071"), NOON + 5 * MIN)
+    for (id in 1L..2L) w.answer(id, splits = listOf(Split("Fake Friend", 3000)))
+    val held = w.count("SELECT id FROM transactions WHERE held=1")
+    w.db.exec("UPDATE owed SET created_at=CASE origin_tx_id WHEN ? THEN 1 ELSE 2 END", held)
+    assertEquals(3000L, w.ledger.answers.settle("THEY_OWE", "fake friend", 3000, null, NOON + HOUR))
+    assertEquals(0L, w.count("SELECT SUM(amount_paise-paid_paise) FROM owed WHERE origin_tx_id<>?", held))
+  }
 }
