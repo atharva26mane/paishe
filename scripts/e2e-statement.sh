@@ -84,14 +84,18 @@ adb shell rm -f $APPDIR/e2e-statement.pdf
 adb shell am force-stop $PKG; sleep 2
 
 # The real way in: a file in Downloads, shared as a content:// link with permission to read it, like the Files app does.
-adb push "$DIR/e2e-fixtures/fake-phonepe-locked.pdf" /sdcard/Download/fake-statement.pdf >/dev/null
-adb shell content call --uri content://media --method scan_file --arg /sdcard/Download/fake-statement.pdf || true
-sleep 2
-MEDIA_ID=$(adb shell "content query --uri content://media/external/file --projection _id --where \"_display_name='fake-statement.pdf'\"" | grep -oE "_id=[0-9]+" | head -1 | cut -d= -f2)
-[ -n "$MEDIA_ID" ] || fail "the test file is not in the phone's media list"
+# The shell user adds it to the media store itself, so it owns the file and may hand it on.
+adb shell chmod 644 /data/local/tmp/fake-statement.pdf
+DL=content://media/external/downloads
+adb shell su 2000 content insert --uri $DL --bind _display_name:s:fake-statement.pdf --bind mime_type:s:application/pdf
+ROWS=$(adb shell su 2000 content query --uri $DL --projection _id:_display_name | tr -d '\r')
+MEDIA_ID=$(echo "$ROWS" | grep -F "fake-statement" | grep -oE "_id=[0-9]+" | tail -1 | cut -d= -f2)
+[ -n "$MEDIA_ID" ] || fail "the test file is not in the phone's media list: $ROWS"
+adb shell "cat /data/local/tmp/fake-statement.pdf | su 2000 content write --uri $DL/$MEDIA_ID"
+SHARE_URI=$DL/$MEDIA_ID
 share() { # as the shell user: Android lets nobody, root included, hand on a file they can't share
-  adb shell su 2000 am start -a android.intent.action.SEND -t application/pdf -d "content://media/external/file/$MEDIA_ID" \
-    --eu android.intent.extra.STREAM "content://media/external/file/$MEDIA_ID" --grant-read-uri-permission -n $PKG/.MainActivity
+  adb shell su 2000 am start -a android.intent.action.SEND -t application/pdf -d "$SHARE_URI" \
+    --eu android.intent.extra.STREAM "$SHARE_URI" --grant-read-uri-permission -n $PKG/.MainActivity
   sleep "$1"
 }
 share 14
@@ -165,5 +169,5 @@ sleep 2
 dump st-06-undone
 shot st-06-undone
 grep -q "Removed 3 payments" "$OUT/st-06-undone.txt" || fail "undo did not remove the 3 payments"
-adb shell rm -f /sdcard/Download/fake-statement.pdf
+adb shell su 2000 content delete --uri "$SHARE_URI" || true
 echo "E2E STATEMENT PASS"
