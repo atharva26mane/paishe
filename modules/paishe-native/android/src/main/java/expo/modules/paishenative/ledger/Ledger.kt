@@ -15,6 +15,7 @@ import expo.modules.paishenative.logic.NotifFilter
 import expo.modules.paishenative.logic.OwnNames
 import expo.modules.paishenative.logic.ParseResult
 import expo.modules.paishenative.logic.ParsedTx
+import expo.modules.paishenative.logic.Refs
 import expo.modules.paishenative.logic.Roles
 import expo.modules.paishenative.logic.Sources
 import expo.modules.paishenative.logic.TxParser
@@ -255,14 +256,15 @@ class Ledger(
   private fun sameNumber(evidenceId: Long, p: ParsedTx): List<Map<String, Any?>> {
     val out = mutableListOf<Map<String, Any?>>()
     val cols = "id, tx_id, type, amount_paise, source_key, sender"
-    normRef(p.upiRef)?.let {
-      out += db.query("SELECT $cols FROM evidence WHERE upi_ref=? AND id<>? AND tx_id IS NOT NULL ORDER BY id", it, evidenceId)
+    fun find(col: String, ref: String): List<Map<String, Any?>> {
+      val all = Refs.spellings(ref)
+      return db.query("SELECT $cols FROM evidence WHERE $col IN (${marks(all.size)}) AND id<>? AND tx_id IS NOT NULL ORDER BY id", *all.toTypedArray(), evidenceId)
     }
+    normRef(p.upiRef)?.let { out += find("upi_ref", it) }
     // an app's own id only means something inside that app
     normRef(p.appTxnId)?.let { appId ->
       val app = appOf(db.one("SELECT source_key FROM evidence WHERE id=?", evidenceId)!!.s("source_key")!!)
-      out += db.query("SELECT $cols FROM evidence WHERE app_txn_id=? AND id<>? AND tx_id IS NOT NULL ORDER BY id", appId, evidenceId)
-        .filter { appOf(it.s("source_key")!!) == app }
+      out += find("app_txn_id", appId).filter { appOf(it.s("source_key")!!) == app }
     }
     return out
   }
@@ -429,10 +431,10 @@ class Ledger(
   /** Everything the alerts of one payment say about which payment it is. */
   private class Known(val alerts: List<Map<String, Any?>>) {
     val sources = alerts.map { it.s("source_key")!! }.toSet()
-    val refs = alerts.mapNotNull { it.s("upi_ref") }.toSet()
+    val refs = alerts.mapNotNull { Refs.key(it.s("upi_ref")) }.toSet()
     val accounts = alerts.mapNotNull { it.s("account_last4") }.toSet()
     val appIds = alerts.filter { it["app_txn_id"] != null }
-      .groupBy({ appOf(it.s("source_key")!!) }, { it.s("app_txn_id")!! }).mapValues { it.value.toSet() }
+      .groupBy({ appOf(it.s("source_key")!!) }, { Refs.key(it.s("app_txn_id"))!! }).mapValues { it.value.toSet() }
   }
 
   private fun known(txId: Long) =
@@ -451,8 +453,9 @@ class Ledger(
   internal fun sources(txId: Long): List<String> =
     db.query("SELECT DISTINCT source_key FROM evidence WHERE tx_id=?", txId).map { it.s("source_key")!! }
 
+  /** As [Refs.key]. */
   internal fun refsOf(txId: Long): Set<String> =
-    db.query("SELECT DISTINCT upi_ref FROM evidence WHERE tx_id=? AND upi_ref IS NOT NULL", txId).map { it.s("upi_ref")!! }.toSet()
+    db.query("SELECT DISTINCT upi_ref FROM evidence WHERE tx_id=? AND upi_ref IS NOT NULL", txId).mapNotNull { Refs.key(it.s("upi_ref")) }.toSet()
 
   private fun accountsOf(txId: Long): Set<String> =
     db.query("SELECT DISTINCT account_last4 FROM evidence WHERE tx_id=? AND account_last4 IS NOT NULL", txId).map { it.s("account_last4")!! }.toSet()
@@ -511,13 +514,17 @@ class Ledger(
   fun recompute(): Unit = if (inBatch) Unit else db.tx {
     // A failed payment that came back (debit + refund, same ref and amount): neither counts.
     db.exec("UPDATE transactions SET out_of_totals=NULL WHERE out_of_totals='REVERSED'")
-    db.exec(
-      "UPDATE transactions SET out_of_totals='REVERSED' WHERE id IN (" +
-        "SELECT d.id FROM transactions d JOIN transactions r ON r.upi_ref=d.upi_ref AND r.amount_paise=d.amount_paise " +
-        "WHERE d.type='DEBIT' AND r.type='REFUND' AND d.deleted_at IS NULL AND d.merged_into IS NULL AND r.deleted_at IS NULL AND r.merged_into IS NULL " +
-        "UNION SELECT r.id FROM transactions d JOIN transactions r ON r.upi_ref=d.upi_ref AND r.amount_paise=d.amount_paise " +
-        "WHERE d.type='DEBIT' AND r.type='REFUND' AND d.deleted_at IS NULL AND d.merged_into IS NULL AND r.deleted_at IS NULL AND r.merged_into IS NULL)",
-    )
+    val refunds = db.query("SELECT id, upi_ref, amount_paise FROM payments WHERE type='REFUND' AND upi_ref IS NOT NULL")
+    val reversed = HashSet<Long>()
+    // SQLite takes at most 999 values in one go
+    for (some in refunds.chunked(50)) {
+      val refs = some.flatMap { Refs.spellings(it.s("upi_ref")!!) }.distinct()
+      fun Map<String, Any?>.what() = Refs.key(s("upi_ref")) to l("amount_paise")
+      val debits = db.query("SELECT id, upi_ref, amount_paise FROM payments WHERE type='DEBIT' AND upi_ref IN (${marks(refs.size)})", *refs.toTypedArray())
+        .groupBy { it.what() }
+      for (r in some) debits[r.what()]?.let { same -> reversed.add(r.l("id")!!); same.forEach { reversed.add(it.l("id")!!) } }
+    }
+    for (id in reversed) db.exec("UPDATE transactions SET out_of_totals='REVERSED' WHERE id=?", id)
 
     val unknown = db.query("SELECT tx_id FROM flags WHERE kind='UNKNOWN_SENDER' AND status='OPEN'").map { it.l("tx_id")!! }.toSet()
     val open = db.query("SELECT tx_a, tx_b FROM pairs WHERE status='OPEN'").map { it.l("tx_a")!! to it.l("tx_b")!! }
@@ -607,6 +614,8 @@ class Ledger(
   }
 
   companion object {
+    private fun marks(n: Int) = List(n) { "?" }.joinToString(",")
+
     const val STATEMENT = "STATEMENT"
     private val LITE = Regex("upi\\s*lite", RegexOption.IGNORE_CASE)
     const val DAY = 24 * 60 * 60 * 1000L

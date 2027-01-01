@@ -116,6 +116,18 @@ class UpgradeTest {
     assertEquals(4500L, v.total())
   }
 
+  @Test fun `d06 an old pair whose refs differ by a leading zero is joined, and can be undone`() {
+    val w = upgrade { db ->
+      db.old("raw_text" to sbi("45.00", "FAKE TEA", "051400000001"))
+      db.old("raw_text" to "${paid("45", "Fake Tea")}. UPI Ref No 51400000001", "source" to "NOTIFICATION", "sender" to GPAY, "occurred_at" to NOON + 40 * HOUR)
+      db.old("raw_text" to sbi("46.00", "FAKE TEA", "51400000001"), "amount_paise" to 4600L)
+    }
+    assertEquals(4500L + 4600, w.total())
+    assertEquals(2L, w.rows())
+    assertTrue(w.ledger.undoJoin(w.db.one("SELECT id FROM joins")!!.l("id")!!))
+    assertEquals(3L, w.rows())
+  }
+
   @Test fun `a second real payment with the same words is not swallowed after the update`() {
     val w = upgrade { it.old("raw_text" to paid("20", "Fake Tea"), "amount_paise" to 2000L, "source" to "NOTIFICATION", "sender" to GPAY) }
     // still in the shade when the new version starts reading it

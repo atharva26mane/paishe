@@ -7,6 +7,7 @@ import expo.modules.paishenative.history.one
 import expo.modules.paishenative.history.s
 import expo.modules.paishenative.logic.Names
 import expo.modules.paishenative.logic.ParsedTx
+import expo.modules.paishenative.logic.Refs
 import expo.modules.paishenative.logic.TxType
 
 /** Changes rows and remembers exactly what they were, so [Joins.undo] can put them back. */
@@ -300,7 +301,7 @@ internal class Joins(private val ledger: Ledger) {
     val drop = j.l("drop_id")!!
     val refs = ledger.refsOf(drop)
     for (e in db.query("SELECT id, upi_ref FROM evidence WHERE tx_id=? AND created_at>? AND upi_ref IS NOT NULL ORDER BY id", keep, j.l("created_at"))) {
-      if (e.s("upi_ref") !in refs) continue
+      if (Refs.key(e.s("upi_ref")) !in refs) continue
       for (p in db.query("SELECT id FROM joins WHERE evidence_id=? AND undone_at IS NULL ORDER BY id DESC", e.l("id"))) putBack(p.l("id")!!)
       db.exec("UPDATE evidence SET tx_id=? WHERE id=?", drop, e.l("id"))
     }
@@ -320,8 +321,8 @@ internal class Joins(private val ledger: Ledger) {
       val cameIds = came.map { it.l("e")!! }.toSet()
       val all = db.query("SELECT id, upi_ref FROM evidence WHERE tx_id=?", was)
       // a later alert with a joined one's number belongs with that one
-      val numbers = all.filter { it.l("id") in cameIds }.mapNotNull { it.s("upi_ref") }.toSet()
-      val alone = all.none { it.l("id") != evidenceId && it.l("id") !in cameIds && it.s("upi_ref") !in numbers }
+      val numbers = all.filter { it.l("id") in cameIds }.mapNotNull { Refs.key(it.s("upi_ref")) }.toSet()
+      val alone = all.none { it.l("id") != evidenceId && it.l("id") !in cameIds && Refs.key(it.s("upi_ref")) !in numbers }
       came.firstOrNull { it.l("keep_id") == was }.takeIf { alone }
     }
     if (moved != null) {

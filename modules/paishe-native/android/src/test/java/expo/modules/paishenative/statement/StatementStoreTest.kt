@@ -134,6 +134,15 @@ class StatementStoreTest {
     assertEquals(1, store.commit(read(row(1, 4500, "500000000001"), row(2, 100, "500000000002")), null).added)
   }
 
+  private fun paise() = count("SELECT COALESCE(SUM(amount_paise),0) FROM payments WHERE held=0")
+
+  @Test fun aStatementRefWithoutItsZeroIsTheSamePayment() {
+    smsTx(4500, t0 + 60 * min, "051400000001", "Tea")
+    val r = store.commit(read(row(1, 4500, "51400000001"), row(2, 300, "051400000002"), row(3, 300, "51400000002")), null)
+    assertEquals(listOf(1, 1), listOf(r.added, r.already))
+    assertEquals(4800L, paise())
+  }
+
   @Test fun categoryRuleForANameFillsImports() {
     val food = db.one("SELECT id FROM categories WHERE kind='CATEGORY' AND name='Food'")!!.l("id")!!
     HistoryStore(db).applyNameRule("fake tea stall", "CATEGORY", food, false)
