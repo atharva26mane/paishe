@@ -72,8 +72,8 @@ object TxParser {
   private const val NUM = "($NUM_RAW)"
   /** An amount with a currency, not captured. */
   private const val TAG = "$CUR\\s*[:.]?\\s*$NUM_RAW"
-  /** Any character up to the end of the sentence (the dot in "45.00" is not an end). */
-  private const val IN_SENTENCE = "(?:(?![.;!](?:\\s|$)).)"
+  /** Any character up to the end of the sentence (the dot in "45.00", "K. Patil" or "Fake Pvt. Ltd. was" is not an end). */
+  private const val IN_SENTENCE = "(?:(?![.;!](?:\\s|$)).|(?<=\\b(?:[a-z]|dr|mr|mrs|ms|st|shri|smt|prof|pvt|ltd|co))\\.)"
   private val IC = setOf(RegexOption.IGNORE_CASE)
   private fun rx(p: String) = Regex(p, IC)
 
@@ -105,7 +105,10 @@ object TxParser {
    * Help text and conditions say nothing about what happened: "If txn failed call ...", "ignore if paid",
    * "when a friend has paid", "Not you? ...". They are cut before deciding.
    */
-  private val CONDITION = rx("\\b(?:if|in\\s+case|when|whenever|once|until|unless|not\\s+(?:you|u|done\\s+by\\s+(?:you|u))\\s*\\?)(?!\\w).*?(?=[.;!](?:\\s|$)|$)")
+  private val CONDITION = rx("(?<!\\b(?:to|from|at)\\s)(?<!\\byou\\s(?:paid|sent)\\s)\\b(?:if|in\\s+case|when|whenever|once|until|unless|not\\s+(?:you|u|done\\s+by\\s+(?:you|u))\\s*\\?)(?!\\w).*?(?=[.;!](?:\\s|$)|$)")
+
+  /** The part of [CONDITION] that is never about a payment that happened. */
+  private val IF_PART = rx("\\b(?:if|in\\s+case|until|unless|not\\s+(?:you|u|done\\s+by\\s+(?:you|u))\\s*\\?)(?!\\w).*?(?=[.;!](?:\\s|$)|$)")
 
   private val OTP = rx("\\b(?:otp|one[\\s-]?time\\s+password|verification\\s+code|security\\s+code|passcode)\\b")
   /** The message hands over a code ("456789 is the OTP for ...", "OTP is 482910"), so nothing has been paid yet. */
@@ -116,6 +119,8 @@ object TxParser {
   private val REQUEST = rx(
     "\\b(?:has\\s+requested|requested\\s+(?:money|you|by|$CUR)|requests?\\s+$CUR|requesting|collect\\s+request|payment\\s+request|money\\s+request(?:ed)?|request\\s+(?:of|for)\\s+$CUR|sent\\s+you\\s+a\\s+request|request\\s+(?:has\\s+been\\s+|was\\s+|is\\s+)?sent)",
   )
+  /** "Your request for Rs 200 was paid by X": money may have come in, so it must be seen. */
+  private val REQUEST_PAID = rx("\\brequest\\b$IN_SENTENCE{0,80}?\\b(?:was|is|has\\s+been)\\s+paid\\b")
   private val FAILED = rx(
     "\\b(?:failed|declined|unsuccessful|not\\s+successful|could\\s+not\\s+be\\s+(?:processed|completed)|was\\s+not\\s+processed|rejected|timed\\s+out|insufficient)\\b",
   )
@@ -171,6 +176,12 @@ object TxParser {
     "paid" to rx("^\\s+(?:members?|users?|plan|subscription|version)\\b|^\\s+by\\s+(?!(?:you|your|ur|upi|card|debit|credit|net|cash|neft|imps|auto|wallet|sbi|icici|phonepe|google|gpay)\\b)"),
   )
   private val BANK_VERB = rx("\\b(?:debited|credited|withdrawn|deducted|spent|(?:debit|credit)(?=\\s+(?:by|of)\\b))\\b")
+  /** "EMI of Rs 2,500 is paid from A/c XX1111" */
+  private val FROM_ACCOUNT_VERB = rx("\\b(?:paid|sent|transferred)(?=\\s+from\\s+[^.;]{0,25}?(?:\\ba/c|\\bac\\b|\\bacct\\b|\\baccount\\b))")
+  private val INITIATED_FROM_ACCOUNT = rx("\\binitiated\\b$IN_SENTENCE{0,80}\\bfrom\\s+[^.;]{0,25}?(?:\\ba/c|\\bac\\b|\\bacct\\b|\\baccount\\b)")
+  /** Only says how long the other side takes: "You sent Rs 500 to X. Usually arrives in 2 min". */
+  private val TAKES_TIME = rx("\\b(?:in|within)\\s+\\d+(?:\\s*(?:-|to)\\s*\\d+)?\\s+(?:working\\s+|business\\s+|bank\\s+)?(?:days?|hours?|hrs?|min(?:ute)?s?)\\b")
+  private val PAID_OUT = rx("\\b(?:paid|sent)\\s+(?:$TAG\\s+)?to\\b")
   private val YOU_VERB = rx("(?<=\\byou |\\byou've |\\byou have |\\bsuccessfully )(?:paid|sent)\\b|\\b(?:paid|sent)(?=\\s+you\\b)")
   private val VERB_AMOUNT = rx("\\b(?:paid|sent|received|transferred|deposited|refunded|reversed)(?=\\s+(?:(?:of|for|by|with|amount|payment|a|an|refund|successfully|-|:)\\s*)*$TAG)")
   private val AMOUNT_VERB = rx("(?<![a-z0-9])$TAG\\s*(?:/-)?\\s+(?:(?:has|have|been|was|were|is|successfully|payment|amount|only)\\s+)*(paid|sent|received|transferred|deposited|refunded|reversed|added\\s+to)\\b")
@@ -182,7 +193,7 @@ object TxParser {
   private val TRANSFER_DONE = rx("\\b(?:transaction|txn|transfer)\\b$IN_SENTENCE{0,90}?\\b(successful(?:ly)?|success|completed?|done)\\b|\\b(success(?:ful)?)\\b[!:\\s\\-]*(?:upi\\s+)?(?:transaction|txn|transfer)\\b")
   private val TO_SOMEONE = rx("\\b(?:to|at)\\s+(?!(?:your|ur|a/c|ac|acct|account|be|view|see|know|check)\\b)\\S")
   private val FROM_SOMEONE = rx("\\bfrom\\s+(?!(?:your|ur|a/c|ac|acct|account)\\b)(?!$IN_SENTENCE{0,25}\\b(?:bank|balance|wallet|a/c|account)\\b)\\S")
-  private val CARD_TXN = rx("\\b(?:txn|transaction|purchase|withdrawal|wdl)\\s+of\\s+$TAG$IN_SENTENCE{0,80}\\b(?:card|at|pos|atm)\\b")
+  private val CARD_TXN = rx("\\b(?:txn|transaction|purchase|withdrawal|wdl)\\s+(?:(?:of|for|worth)\\s+)?$TAG$IN_SENTENCE{0,80}\\b(?:card|at|pos|atm|a/c|ac|acct|account)\\b|\\bthank\\s+you\\s+for\\s+using\\s+$IN_SENTENCE{0,40}\\bcard\\b$IN_SENTENCE{0,40}\\bfor\\s+$TAG")
 
   // ---------- special kinds ----------
 
@@ -210,7 +221,7 @@ object TxParser {
   private val CREDITED_TO_OTHER = rx("\\bcredited\\s+to\\s+(?!(?:your|ur|you|my|a/?c|acct|account)\\b)(?!$IN_SENTENCE{0,60}(?:\\b(?:a/?c|acct|account|wallet|card|bank|balance)\\b|\\bx+\\d{3}))\\S")
   /** A shop, biller or lender confirming that it got my money. */
   private val SHOP_RECEIPT = rx(
-    "\\bwe(?:\\s+have|'ve)?\\s+(?:successfully\\s+)?received\\b|\\breceived\\s+(?:your|ur)\\s+(?:\\w+\\s+)?payment\\b|\\breceived\\b$IN_SENTENCE{0,30}\\bfrom\\s+you\\b" +
+    "\\bpayment\\s+(?:of\\s+$TAG\\s+)?to\\s+$IN_SENTENCE{0,70}\\breceived\\b|\\bwe(?:\\s+have|'ve)?\\s+(?:successfully\\s+)?received\\b|\\breceived\\s+(?:your|ur)\\s+(?:\\w+\\s+)?payment\\b|\\breceived\\b$IN_SENTENCE{0,30}\\bfrom\\s+you\\b" +
       "|\\b(?:payment|emi|premium|amount)\\b$IN_SENTENCE{0,70}\\breceived\\s+(?:for|towards|against)\\b|\\bthank(?:s|\\s+you)\\s+for\\s+(?:your\\s+|the\\s+)?(?:\\w+\\s+)?payment\\b",
   )
   private val INTO_MY_ACCOUNT = rx("\\b(?:in|to|into)\\s+(?:your|ur)\\s+$IN_SENTENCE{0,25}(?:\\ba/c|\\bac\\b|\\bacct\\b|\\baccount\\b)")
@@ -232,6 +243,7 @@ object TxParser {
   private val VERB_THEN_ACCOUNT = rx(
     "\\b(debited|credited|deposited|withdrawn|transferred|received|sent|spent)\\b[^.;]{0,45}?\\b(from|to|in|into|on)\\s+(your\\s+|ur\\s+)?[^.;]{0,25}?(?:\\ba/c|\\bac\\b|\\bacct\\b|\\baccount\\b|\\bcard\\b)",
   )
+  private val FROM_MY_ACCOUNT = rx("\\bfrom\\s+(?:your|ur)\\s+[^.;]{0,25}?(?:\\ba/c|\\bac\\b|\\bacct\\b|\\baccount\\b)")
   private val TO_YOU = rx("\\b(?:paid|sent)\\s+(?:$TAG\\s+)?(?:to\\s+)?you\\b")
   private val APP_DEBIT = rx("\\b(?:paid|sent)\\s+(?:$TAG\\s+)?to\\b|(?<=\\byou )(?:paid|sent)\\b")
   private val CREDIT_PHRASES = rx("\\b(?:received|credited|deposited|added\\s+to)\\b")
@@ -241,8 +253,10 @@ object TxParser {
   private val DEBIT_EVENT = rx("\\b(?:debited|spent|deducted|withdrawn)\\b|(?<=\\byou |\\byou've )(?:paid|sent)\\b|\\b(?:paid|sent)(?=\\s+$TAG)")
 
   private val ACCOUNT = rx(
-    "(?:\\ba/c|\\bac\\b|\\bacct\\b|\\baccount\\b|\\bcard\\b)(?:\\s*(?:no\\.?|number|ending(?:\\s*(?:with|in))?))?\\s*[:.]?\\s*(?:[x*.\\-]+\\s*)?(\\d{3,})",
+    "(?:\\ba/c|\\bac\\b|\\bacc\\b|\\bacct\\b|\\baccount\\b|\\bcard\\b)(?:\\s*(?:no\\.?|number|ending(?:\\s*(?:with|in))?))?\\s*[:.]?\\s*(?:[x*.\\-]+\\s*)?(\\d{3,})",
   )
+  /** "transferred to A/c XX2222 from your A/c XX1111": the second one is mine. */
+  private val TO_OTHER_FROM_MINE = rx("\\bto\\s+(?:a/c|acct|account)\\b[^.;]{0,40}?\\bfrom\\s+(?:your|ur)\\s+[^.;]{0,25}?(?:a/c|acct|account)\\s*(?:no\\.?\\s*)?[x*]*(\\d{3,})")
   private val CARD_ENDING = rx("\\bending\\s*(?:with|in)?\\s*[x*]*(\\d{3,4})\\b")
 
   // ---------- references ----------
@@ -288,7 +302,7 @@ object TxParser {
   fun classify(text: String, sender: String?, source: String, time: Long): ParseResult {
     val norm = normalize(text)
     if (norm.isEmpty()) return ParseResult.NotMoney
-    val core = DR_CR.replace(CONDITION.replace(norm, " ").ifBlank { norm }) { if (it.value.startsWith("d", ignoreCase = true)) "debited" else "credited" }
+    val core = maskName(norm, DR_CR.replace(CONDITION.replace(norm, " ").ifBlank { norm }) { if (it.value.startsWith("d", ignoreCase = true)) "debited" else "credited" })
 
     val money = looksMoney(norm)
     /** Not sure: the review list decides. Nothing about money: dropped as before. */
@@ -298,31 +312,35 @@ object TxParser {
     fun ev(rx: Regex) = pastMatches(core, rx, failed)
     val past = ev(PAST_VERB).isNotEmpty()
     val bankVerb = ev(BANK_VERB).isNotEmpty()
-    val strong = bankVerb || ev(YOU_VERB).isNotEmpty() || ev(VERB_AMOUNT).isNotEmpty() || ev(AMOUNT_VERB).isNotEmpty()
+    val strong = bankVerb || ev(YOU_VERB).isNotEmpty() || ev(VERB_AMOUNT).isNotEmpty() || ev(AMOUNT_VERB).isNotEmpty() ||
+      ev(FROM_ACCOUNT_VERB).isNotEmpty()
     val success = doneMatch(core, PAYMENT_DONE) || doneMatch(core, TRANSFER_DONE)
     val done = strong || success
-    val pending = PENDING.containsMatchIn(core)
+    val pending = PENDING.containsMatchIn(if (strong && ev(PAID_OUT).isNotEmpty()) TAKES_TIME.replace(core, " ") else core)
     val future = FUTURE.containsMatchIn(core)
 
     if (OTP.containsMatchIn(norm) && (OTP_DELIVERY.containsMatchIn(norm) || !done)) return ParseResult.Ignored("otp")
-    if (REQUEST.containsMatchIn(core) && !strong) return if (past || success) unclear() else ParseResult.Ignored("request")
+    if (REQUEST.containsMatchIn(core) && !strong) return if (past || success || REQUEST_PAID.containsMatchIn(core)) unclear() else ParseResult.Ignored("request")
 
     val refund = isRefund(core, failed)
     if (failed && !refund) return if (done) unclear() else ParseResult.Ignored("failed")
     if (BLOCKED.containsMatchIn(core) && !strong) return ParseResult.Ignored("blocked")
-    if (pending && !bankVerb) return if (done) unclear() else ParseResult.Ignored("pending")
+    if (pending && !bankVerb) return if (done || INITIATED_FROM_ACCOUNT.containsMatchIn(core)) unclear() else ParseResult.Ignored("pending")
     if (MANDATE_SETUP.containsMatchIn(core) && !strong) return ParseResult.Ignored("mandate")
 
     val cashback = cashbackIn(core, future && !bankVerb)
-    if (future && !done) return if (past) unclear() else ParseResult.Ignored("future")
-    if (LIMIT.containsMatchIn(core) && !done && !CARD_TXN.containsMatchIn(core)) return ParseResult.Ignored("limit")
-    if (PROMO.containsMatchIn(core) && !done && cashback == null) return if (past) unclear() else ParseResult.Ignored("promo")
+    val cardTxn = CARD_TXN.containsMatchIn(core)
+    if (future && !done) return if (past || cardTxn) unclear() else ParseResult.Ignored("future")
+    if (LIMIT.containsMatchIn(core) && !done && !cardTxn) return ParseResult.Ignored("limit")
+    if (PROMO.containsMatchIn(core) && !done && cashback == null) return if (past || (cardTxn && ACCOUNT.containsMatchIn(core))) unclear() else ParseResult.Ignored("promo")
     if (SUMMARY.containsMatchIn(core) && ACCOUNT.find(core) == null) return unclear()
     if (CREDIT_REVERSED.containsMatchIn(core)) return unclear()
 
     val ref = findRef(norm)
     val kind = findKind(core, norm, refund, cashback != null, failed, ref)
     if (kind == null) {
+      // The cut "when / if ..." part held the payment itself ("When you used your card, Rs 45 was debited").
+      if (!past && pastMatches(IF_PART.replace(norm, " "), BANK_VERB, failed).isNotEmpty()) return unclear()
       if (BALANCE_ONLY.containsMatchIn(norm) && !past && otherAmounts(core, BALANCE.findAll(core).map { it.groups[1]!!.range }.toList()).isEmpty()) return ParseResult.Ignored("balance")
       // "Payment to X was successful" with no amount at all still has to be seen.
       return if (past || success) unclearPayment(core, money, failed) else unclear()
@@ -345,7 +363,7 @@ object TxParser {
 
     val merchant = kind.who ?: findMerchant(norm, kind.type)
     val finalMerchant = when {
-      role == Roles.CASH && (merchant == null || merchant.uppercase().startsWith("ATM")) -> "ATM cash"
+      role == Roles.CASH && (merchant == null || Regex("\\bATM\\b", IC).containsMatchIn(merchant)) -> "ATM cash"
       else -> merchant
     }
 
@@ -368,6 +386,28 @@ object TxParser {
         unknownSender = unknown,
       ),
     )
+  }
+
+  /**
+   * Shop names can hold words the checks below look for ("at PENDING SINGH", "to Blocked Shoes"). Such a name is
+   * replaced before deciding, or a real payment would be dropped. Only when the word is written as part of a name:
+   * capital first letter and another capitalised word behind it. Failure words must also start the name.
+   */
+  private val NAME_TRAP = Regex(
+    "^(?i:failed|declined|rejected|insufficient|refund|not|never|be|get|your)\\s+\\p{Lu}" +
+      "|(?:^|\\s)(?i:pending|processing|initiated|awaiting|on\\s+(?:the|its)\\s+way|blocked|scheduled|upcoming|reminder|statement|request|limit|this\\s+(?:week|month|year)|last\\s+(?:week|month|year)|loan|offers?|win|voucher|discount|coupon|confirm|verify)(?=\\s+\\p{Lu}|$)",
+  )
+  private val TRAP_TAIL = Regex("(?:^|\\s)(?i:pending|processing|initiated|awaiting|on\\s+(?:the|its)\\s+way|blocked|scheduled|request)$")
+
+  private fun maskName(norm: String, core: String): String {
+    var out = core
+    for (t in listOf(TxType.DEBIT, TxType.CREDIT)) {
+      val who = findMerchant(norm, t) ?: continue
+      val trap = NAME_TRAP.find(who) ?: continue
+      if (!trap.value.trim()[0].isUpperCase() || TRAP_TAIL.containsMatchIn(who)) continue
+      out = out.replace(Regex("(?<![\\p{L}\\d])" + Regex.escape(who) + "(?![\\p{L}\\d])"), "Somebody")
+    }
+    return out
   }
 
   private val ATM_WORD = rx("\\batm\\b|\\bwdl\\b|withdrawn|withdrawal|cash\\s+withdraw")
@@ -466,12 +506,15 @@ object TxParser {
     VERB_THEN_ACCOUNT.findAll(core).firstOrNull { !isNotPast(core, it.groups[1]!!.range, failed) }?.let { m ->
       val v = m.groupValues[1].lowercase()
       val prep = m.groupValues[2].lowercase()
+      // "sent to Your Store from A/c X1111": the account belongs to "from", not to "your"
+      val mine = m.groupValues[3].isNotEmpty() && !Regex("\\bfrom\\b", IC).containsMatchIn(m.value.substring(m.groups[3]!!.range.last + 1 - m.range.first))
       val youSent = Regex("\\byou(?:'ve|\\s+have)?\\s+(?:successfully\\s+)?$", IC).containsMatchIn(core.substring(0, m.range.first))
       val t = when (v) {
         "debited", "withdrawn", "spent" -> TxType.DEBIT
-        "sent" -> if (prep != "from" && m.groupValues[3].isNotEmpty() && !youSent) TxType.CREDIT else TxType.DEBIT
+        "sent" -> if (prep != "from" && mine && !youSent) TxType.CREDIT else TxType.DEBIT
         "credited", "deposited", "received" -> TxType.CREDIT
-        else -> if (prep == "from") TxType.DEBIT else TxType.CREDIT // transferred
+        // transferred: "to A/c XX2222 from your A/c XX1111" left my account
+        else -> if (prep == "from" || (!mine && FROM_MY_ACCOUNT.containsMatchIn(core))) TxType.DEBIT else TxType.CREDIT
       }
       candidates.add(m.range.first to t)
     }
@@ -528,7 +571,7 @@ object TxParser {
     TxType.REFUND to "refunded|reversed|refund|reversal|credited",
   ).mapValues { verbBefore(it.value) to verbAfter(it.value) }
   private val APP_NEAR = mapOf(
-    TxType.DEBIT to "paid|sent|transferred|payment|purchase|transaction|txn", TxType.CREDIT to "received|added|paid|sent|transferred",
+    TxType.DEBIT to "paid|sent|transferred|payment|purchase|withdrawal|wdl|transaction|txn", TxType.CREDIT to "received|added|paid|sent|transferred",
     TxType.REFUND to "received|added|deposited",
   ).mapValues { verbBefore(it.value) to verbAfter(it.value) }
 
@@ -576,11 +619,13 @@ object TxParser {
 
   private fun findAccount(norm: String, beneficiary: Boolean): String? {
     if (beneficiary) {
-      // Two accounts may be named: only the one called "your" is mine.
+      // Two accounts may be named: only the one that is debited, or called "from ..." / "from your ...", is mine.
       return ACCOUNT.findAll(norm).firstOrNull { m ->
-        Regex("\\bfrom\\s+(?:your|ur)\\b[^.;]{0,25}$", IC).containsMatchIn(norm.substring(0, m.range.first))
+        Regex("\\bfrom\\s+(?:(?:your|ur)\\b[^.;]{0,25})?$", IC).containsMatchIn(norm.substring(0, m.range.first)) ||
+          Regex("^[^.;]{0,25}?\\bdebited\\b", IC).containsMatchIn(norm.substring(m.range.last + 1))
       }?.groupValues?.get(1)?.takeLast(4)
     }
+    TO_OTHER_FROM_MINE.find(norm)?.let { return it.groupValues[1].takeLast(4) }
     CARD_ENDING.find(norm)?.let { return it.groupValues[1].takeLast(4) }
     for (m in ACCOUNT.findAll(norm)) {
       val d = m.groupValues[1]
@@ -663,7 +708,8 @@ object TxParser {
     if (Regex("^(?:your|ur|a/c|ac\\b|acct|account|card|reversal\\b|refund\\b|upi/|imps/|neft/|vpa\\b)", IC).containsMatchIn(s)) return null
     // "99 Pancakes" is a shop; "21 Dec", "10 days", "1800 ..." are not
     if (s[0].isDigit() && (!Regex("^\\d{1,3}[\\s-]?[A-Za-z]{3,}").containsMatchIn(s) || NUMBER_NOT_NAME.containsMatchIn(s))) return null
-    if (Regex("\\b(?:a/c|acct|account)\\b", IC).containsMatchIn(s)) return null
+    if (Regex("\\b(?:a/c|acct|account)\\b|\\bcard\\s+(?:no\\.?\\s*)?[x*]*\\d{3,}", IC).containsMatchIn(s)) return null
+    if (Regex("^dispute\\b", IC).containsMatchIn(s)) return null
     val letters = s.count { it.isLetter() }
     val digits = s.count { it.isDigit() }
     if (!s.contains('@') && digits > letters) return null
@@ -683,10 +729,10 @@ object TxParser {
   }
 
   /** Where a name stops. "on" only before a date or "your ..." ("Cafe On Wheels"); a dot after an initial or title doesn't stop it. */
-  private const val INITIAL = "(?<!\\b(?:[a-z]|dr|mr|mrs|ms|st|sr|jr|shri|smt|prof))"
-  private const val END = "(?=\\s+(?:via|ref|refno|rrn|utr|upi|thru|from|has|is|was|were|using|not|avl|avbl|bal|info|dated|txn|successful|successfully|completed|failed|if|towards)\\b" +
+  private const val INITIAL = "(?<!\\b(?:[a-z]|dr|mr|mrs|ms|st|sr|jr|shri|smt|prof|pvt))"
+  private const val END = "(?=\\s+(?:via|ref|refno|rrn|utr|upi|thru|from|has|is|was|were|using|not|avl|avbl|bal|info|dated|txn|successful|successfully|completed|executed|failed|debited|credited|if|towards|within)\\b" +
     "|\\s+transaction\\s+(?:id|no|number)\\b|\\s+on\\s+(?:\\d|(?:date|dt|your|ur|a/c|card|upi|google|phonepe|whatsapp|mon|tue|wed|thu|fri|sat|sun|$MONTHS)\\b)|\\s+at\\s+\\d|\\s+by\\s+(?:upi|neft|imps|your|ur)\\b" +
-    "|\\s+(?:in|to|into)\\s+(?:your|ur|a/c|ac|acct|account)\\b|\\s+(?:of|for)\\s+$CUR\\s*\\d|\\s+and\\s+(?:credited|debited|is|was|has|got|earned|received)\\b" +
+    "|\\s+(?:in|to|into)\\s+(?:your|ur|a/c|ac|acct|account)\\b|\\s+(?:of|for)\\s+$CUR\\s*\\d|\\s+for\\s+(?:upi|auto[\\s-]?pay|payment|mandate|your|ur)\\b|\\s+and\\s+(?:credited|debited|is|was|has|got|earned|received)\\b" +
     "|\\s*[,(;!]|$INITIAL\\.|\\s+\\.|\\.\\s*(?:$|[\\d₹]|(?:tap|view|see|click|check|call|if|not|upi|ref|refno|utr|rrn|txn|transaction|refund|your|you|paid|sent|debited|avl|bal|available|balance|thank|thanks|dear|for|sms|money|imps|neft|rs|inr|to|it|it's)\\b)|\\s+-|$)"
 
   private val SBI_TRF_TO = Regex("\\btrf\\s+to\\s+(.+?)$END", IC)
