@@ -227,6 +227,45 @@ class ParserBugTest {
     review("Dear Customer, your NEFT of Rs 10,000.00 has been credited to the beneficiary account on 21Dec26 -SBI")
   }
 
+  @Test fun `P2 sent, then credited to their account, is money out`() {
+    for (t in listOf(
+      "₹45 sent to Fake Tea. Credited to their bank account", "Rs 45 sent to Ravi Test. Credited to their bank account",
+      "Paid ₹45 to Ravi Test. Credited to his bank account", "You paid ₹45 to Ravi Test. Money has been deposited in her HDFC Bank account XX2222",
+      "₹45 sent to Ravi Test! Credited to Ravi's bank account", "₹45 sent to Ravi Test. Credited to the other person’s a/c XX2222",
+      "₹45 sent to Ravi Test. Received in their account", "₹45 sent to Ravi Test. Their a/c XX2222 credited",
+      "₹45 sent to Ravi Test\nCredited to their bank account", "You sent ₹45 to Ravi Test. Credited to bank account XX2222",
+      "₹45 sent to Ravi Test. Credited to the receiver's bank account", "₹45 transferred to their bank account",
+    )) {
+      val p = expect(t, TxType.DEBIT, "45", app)
+      assertNull("their account is not mine: $t", p.accountLast4)
+    }
+    assertEquals("Ravi Test", tx("₹45 sent to Ravi Test. Credited to their bank account", app).merchantOrPerson)
+    assertEquals("1111", tx("Rs 45 sent to Ravi Test from A/c XX1111. Credited to their bank account XX2222").accountLast4)
+  }
+
+  @Test fun `P2 real credits stay credits`() {
+    for (t in listOf(
+      "Rs 45 credited to your account", "Ravi Test sent you Rs 45", "Rs 45 sent to you", "Rs 45 credited to a/c XX1111 on 21Dec26 sent by Ravi Test",
+      "Rs 45 credited to a/c XX1111 sent by Ravi Test", "Ravi Test sent you ₹45. Credited to your bank account", "₹45 sent to you. Credited to a/c XX1111",
+      "Ravi Test paid you ₹45. Credited to bank account XX1111", "₹45 received from Ravi Test. Credited to your bank account",
+      "Your A/c XX1111 is credited with Rs 45 sent by Ravi Test", "A/c XX1111 credited Rs 45 from Ravi Test",
+      "Rs 45 credited to your Women's Savings A/c XX1111", "Rs 45 credited to Kotak's 811 A/c XX1111", "Rs 45 sent to Atharva Test is credited to your A/c XX1111",
+    )) for (src in listOf(sms, app)) {
+      val p = expect(t, TxType.CREDIT, "45", src)
+      if ("XX1111" in t) assertEquals(t, "1111", p.accountLast4)
+    }
+  }
+
+  @Test fun `P2 when it can be either way he is asked`() {
+    review(
+      "₹45 sent to Ravi Test. Credited to a/c XX1111", "₹45 sent to Ravi Test. A/c XX1111 credited", "Paid ₹45 to Ravi Test. Credited to bank account",
+      "You sent ₹45 to Ravi Test. Credited to your account", "₹45 credited to their bank account", "Ravi Test has received ₹45 in their account", src = app)
+    // the account in such a message may be the other person's, so it must not speak against the bank's own SMS
+    assertNull(TxParser.accountIn("₹45 sent to Ravi Test. Credited to a/c XX2222"))
+    assertNull(TxParser.accountIn("₹45 sent to Ravi Test. Credited to their a/c XX2222"))
+    assertEquals("1111", TxParser.accountIn("INR 45 adjusted in A/c XX1111"))
+  }
+
   @Test fun `card bill is not income and not spending`() {
     expect("Payment of Rs 4,560 received towards your ICICI Bank Credit Card XX1111 on 21-Dec-26", TxType.CREDIT, "4560", role = Roles.SELF_TRANSFER)
     expect("Rs 4,560.00 debited from A/C X1111 for credit card bill payment on 21Dec26", TxType.DEBIT, "4560", role = Roles.SELF_TRANSFER)

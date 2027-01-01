@@ -219,6 +219,18 @@ object TxParser {
   )
   /** "credited to <someone>" with no account, wallet or card of mine named. */
   private val CREDITED_TO_OTHER = rx("\\bcredited\\s+to\\s+(?!(?:your|ur|you|my|a/?c|acct|account)\\b)(?!$IN_SENTENCE{0,60}(?:\\b(?:a/?c|acct|account|wallet|card|bank|balance)\\b|\\bx+\\d{3}))\\S")
+  private const val ACCT = "(?:\\ba/c|\\bac\\b|\\bacct\\b|\\baccount\\b)"
+  /** Somebody else: "their", "his", "the receiver's", "Ravi Test's", "your friend's". Not "Women's Savings A/c", which is a product. */
+  private const val SOMEONE = "(?:(?:their|his|her|(?:the\\s+)?(?:receiver|recipient|payee|beneficiary|other\\s+(?:person|party|side))(?:['’]s)?|(?:your|ur|my)\\s+(?:friend|contact|payee)['’]s)\\b" +
+    "|(?:the\\s+)?(?:(?!(?:a/?c|acct|account|from|by|your|ur|my)\\b)[\\p{L}.]+\\s+){0,3}?(?!(?:your|ur|my|(?:wo)?men|child(?:ren)?|kid|student|farmer|citizen|kotak|sbi|hdfc|icici|axis)\\b)[\\p{L}.]+['’]s\\b)"
+  /** "credited to their bank account": the other person got my money, whoever the alert is from. */
+  private val TO_THEIR_ACCOUNT = rx(
+    "\\b(?:credited|deposited|transferred|received|added|sent)\\b(?:(?!\\b(?:your|ur|my|a/c|acct|account)\\b)$IN_SENTENCE){0,60}?\\b(?:to|in|into)\\s+$SOMEONE\\s$IN_SENTENCE{0,25}?$ACCT",
+  )
+  /** What stands right before "a/c XX2222 credited" when it is theirs, or mine. */
+  private val THEIR_BEFORE = rx("(?<![\\p{L}])$SOMEONE\\s[^.;]{0,25}$")
+  private val MINE = rx("\\b(?:your|ur|my)\\b[^.;]{0,25}$")
+
   /** A shop, biller or lender confirming that it got my money. */
   private val SHOP_RECEIPT = rx(
     "\\bpayment\\s+(?:of\\s+$TAG\\s+)?to\\s+$IN_SENTENCE{0,70}\\breceived\\b|\\bwe(?:\\s+have|'ve)?\\s+(?:successfully\\s+)?received\\b|\\breceived\\s+(?:your|ur)\\s+(?:\\w+\\s+)?payment\\b|\\breceived\\b$IN_SENTENCE{0,30}\\bfrom\\s+you\\b" +
@@ -372,7 +384,7 @@ object TxParser {
         type = kind.type,
         amountPaise = amount,
         merchantOrPerson = finalMerchant,
-        accountLast4 = findAccount(norm, TO_BENEFICIARY.containsMatchIn(core)),
+        accountLast4 = findAccount(norm, namesTheirAccount(core)),
         upiRef = ref,
         balanceAfterPaise = BALANCE.find(norm)?.groups?.get(1)?.value?.let { toPaise(it) },
         rawText = text,
@@ -433,7 +445,11 @@ object TxParser {
     if (SHOP_RECEIPT.containsMatchIn(core) && !debited && !refund && !INTO_MY_ACCOUNT.containsMatchIn(core)) return null
     if (!debited && !refund && TO_BENEFICIARY.containsMatchIn(core)) {
       // The bank's second message about a transfer. Without a ref it can't be tied to the first one: let him decide.
-      return if (ref != null) Kind(TxType.DEBIT, null, first(norm, BENEFICIARY)) else null
+      if (ref != null) return Kind(TxType.DEBIT, null, first(norm, BENEFICIARY))
+      // "₹45 sent to Ravi. Credited to the receiver's account": the alert about the payment itself
+      val sent = sentAt(core, failed) ?: return null
+      val reached = TO_BENEFICIARY.find(core)!!.range.first
+      return if (sent < reached && SENTENCE_END.containsMatchIn(core.substring(sent, reached))) Kind(TxType.DEBIT) else null
     }
     if (refund) return Kind(TxType.REFUND)
     if (cashback) return Kind(TxType.CREDIT, Roles.CASHBACK)
@@ -496,14 +512,55 @@ object TxParser {
     !NOT_PAST_BEFORE.containsMatchIn(core.substring(maxOf(0, g.range.first - 45), g.range.first))
   }
 
+  private val SENTENCE_END = Regex("[.;!]\\s")
+  private val TO_ME = rx("\\bto\\s+(?:you|your|ur|me|my)\\b")
+  private val YOU_BEFORE = rx("\\byou(?:['’]ve|\\s+have)?\\s+(?:successfully\\s+)?$")
+
+  /** Where the message says money was paid or sent to somebody who isn't me, or null. */
+  private fun sentAt(core: String, failed: Boolean): Int? =
+    APP_DEBIT.findAll(core).firstOrNull { m ->
+      !isNotPast(core, IntRange(m.range.first, m.range.first + 3), failed) && !TO_ME.containsMatchIn(m.value + core.substring(m.range.last + 1).take(6))
+    }?.range?.first
+
+  /**
+   * "₹45 sent to Ravi. Credited to a/c XX2222", where the account at [at] got the money: whose is it?
+   * Null when the message doesn't say. Then it is asked about, not guessed.
+   */
+  private fun creditAfterSending(core: String, at: Int, mine: Boolean, failed: Boolean): TxType? {
+    val sent = sentAt(core, failed)?.takeIf { it < at } ?: return TxType.CREDIT
+    val iSent = YOU_BEFORE.containsMatchIn(core.substring(0, sent)) || FROM_MY_ACCOUNT.containsMatchIn(core)
+    return if (mine == iSent) null else if (iSent) TxType.DEBIT else TxType.CREDIT
+  }
+
+  /** The account that got the money in a message about money I sent: not mine, so it says nothing about which payment this is. */
+  private fun namesTheirAccount(core: String): Boolean {
+    if (TO_BENEFICIARY.containsMatchIn(core) || TO_THEIR_ACCOUNT.containsMatchIn(core)) return true
+    val sent = sentAt(core, false)
+    fun theirs(at: Int, mine: Boolean) = !mine && sent != null && sent < at
+    return ACCOUNT_THEN_VERB.findAll(core).any {
+      val before = core.substring(0, it.range.first)
+      it.groupValues[1].startsWith("credit", ignoreCase = true) && (THEIR_BEFORE.containsMatchIn(before) || theirs(it.range.first, MINE.containsMatchIn(before)))
+    } || VERB_THEN_ACCOUNT.findAll(core).any {
+      it.groupValues[1].lowercase() in GOT && !it.groupValues[2].equals("from", ignoreCase = true) && theirs(it.range.first, MY_WORD.containsMatchIn(it.value))
+    }
+  }
+  private val GOT = setOf("credited", "deposited", "received", "transferred")
+  private val MY_WORD = rx("\\b(?:your|ur|my)\\b")
+
   private fun detectType(core: String, failed: Boolean): TxType? {
     // 1) Verb attached right after my account: "Acct XX222 debited", "A/c X1111 credited by"
-    val candidates = mutableListOf<Pair<Int, TxType>>()
-    ACCOUNT_THEN_VERB.findAll(core).firstOrNull { !isNotPast(core, it.groups[1]!!.range, failed) }?.let { m ->
-      candidates.add(m.range.first to if (m.groupValues[1].startsWith("debit", ignoreCase = true)) TxType.DEBIT else TxType.CREDIT)
+    val candidates = mutableListOf<Pair<Int, TxType?>>()
+    ACCOUNT_THEN_VERB.findAll(core).firstOrNull { m ->
+      !isNotPast(core, m.groups[1]!!.range, failed) &&
+        !(m.groupValues[1].startsWith("credit", ignoreCase = true) && THEIR_BEFORE.containsMatchIn(core.substring(0, m.range.first)))
+    }?.let { m ->
+      candidates.add(
+        m.range.first to if (m.groupValues[1].startsWith("debit", ignoreCase = true)) TxType.DEBIT
+        else creditAfterSending(core, m.range.first, MINE.containsMatchIn(core.substring(0, m.range.first)), failed),
+      )
     }
     // 2) Verb then my account: "credited to your A/c", "Sent Rs.250 From HDFC Bank A/C"
-    VERB_THEN_ACCOUNT.findAll(core).firstOrNull { !isNotPast(core, it.groups[1]!!.range, failed) }?.let { m ->
+    VERB_THEN_ACCOUNT.findAll(core).firstOrNull { !isNotPast(core, it.groups[1]!!.range, failed) && !TO_THEIR_ACCOUNT.matchesAt(core, it.range.first) }?.let { m ->
       val v = m.groupValues[1].lowercase()
       val prep = m.groupValues[2].lowercase()
       // "sent to Your Store from A/c X1111": the account belongs to "from", not to "your"
@@ -516,7 +573,7 @@ object TxParser {
         // transferred: "to A/c XX2222 from your A/c XX1111" left my account
         else -> if (prep == "from" || (!mine && FROM_MY_ACCOUNT.containsMatchIn(core))) TxType.DEBIT else TxType.CREDIT
       }
-      candidates.add(m.range.first to t)
+      candidates.add(m.range.first to if (t == TxType.CREDIT && v in GOT) creditAfterSending(core, m.range.first, MY_WORD.containsMatchIn(m.value), failed) else t)
     }
     if (candidates.isNotEmpty()) return candidates.minByOrNull { it.first }!!.second
 
@@ -526,7 +583,7 @@ object TxParser {
 
     // 4) Earliest past debit vs credit keyword
     val debit = pastMatches(core, DEBIT_PHRASES, failed).firstOrNull()?.range?.first
-    val credit = pastMatches(core, CREDIT_PHRASES, failed).firstOrNull { !CREDITED_TO_OTHER.matchesAt(core, it.range.first) }?.range?.first
+    val credit = pastMatches(core, CREDIT_PHRASES, failed).firstOrNull { !CREDITED_TO_OTHER.matchesAt(core, it.range.first) && !TO_THEIR_ACCOUNT.matchesAt(core, it.range.first) }?.range?.first
     if (credit != null || debit != null) {
       return if (debit == null || (credit != null && credit < debit)) TxType.CREDIT else TxType.DEBIT
     }
@@ -642,7 +699,7 @@ object TxParser {
   fun refIn(text: String): String? = findRefs(normalize(text)).distinctBy { Refs.key(it) }.singleOrNull()
 
   /** My account in such a message. */
-  fun accountIn(text: String): String? = findAccount(normalize(text), false)
+  fun accountIn(text: String): String? = normalize(text).let { findAccount(it, namesTheirAccount(it)) }
 
   private fun findRef(norm: String): String? = findRefs(norm).firstOrNull()
 

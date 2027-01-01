@@ -39,6 +39,13 @@ class LedgerReviewTest {
 
   // ------------------------------------------------------------ refs
 
+  @Test fun `P2 an app alert that says credited to their account adds no income`() {
+    val w = World()
+    w.sms(sbi("45.00", "FAKE TEA", r1))
+    assertEquals(Kind.ASK, w.notif("₹45 sent to Fake Tea. Credited to their bank account XX2222", NOON + SEC).kind)
+    assertEquals(listOf(4500L, 0L), listOf(w.total(), w.total("CREDIT")))
+  }
+
   @Test fun `d06 a ref with its leading zeros dropped is the same ref`() {
     for ((a, b) in listOf("051400000001" to "51400000001", "51400000001" to "051400000001", "0051400000001" to "0000051400000001")) {
       val w = World()
