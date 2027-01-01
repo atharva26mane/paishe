@@ -657,7 +657,7 @@ class PopupCard(
   private fun fail(msg: String) {
     errorText = msg
     showMissing = true
-    android.util.Log.i("PaishePopup", "save blocked for #$txId: $msg")
+    android.util.Log.i("PaishePopup", "save blocked for #$txId") // never the message: it can name a friend
     controller.setFocusable(false)
     rebuild()
   }
