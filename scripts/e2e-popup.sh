@@ -118,6 +118,8 @@ else
   tap "Food" && tap "Save" || two_fail "could not answer after the question"
   [ "$(sql "SELECT status||need_want FROM payments WHERE amount_paise=6100;")" = "DONENEED" ] || two_fail "Save after the question did not work"
   shot 08-after-saving-joined
+  # a second card would still be on screen now (it waits in the same window, so "popup shown" alone can't tell)
+  [ "$(adb shell dumpsys window windows | grep -cE "Window\{[0-9a-f]+ u0 Paishe\}")" = 0 ] || two_fail "another popup card was waiting behind the first"
   echo "two alerts, one payment: asked inside the popup, joined, saved"
 
   # The "Answer" button brings the popup back (reported only: the shade looks different on every phone)
