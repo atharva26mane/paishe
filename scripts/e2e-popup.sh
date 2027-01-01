@@ -85,9 +85,54 @@ echo "----BEGIN 02 PNG BASE64----"
 base64 -w0 "$OUT/02-second-payment-queued.png"; echo
 echo "----END 02 PNG BASE64----"
 
+# ---- One payment, two alerts: bank SMS, then an app notification ----
+# One payment is counted, the question is inside the open popup, there is no second popup, and Save still works.
+tap "Later" || true   # the payment still queued from above
+DB=/data/data/$PKG/files/SQLite/paishe.db
+sql() { echo "$1" | adb shell "su 0 sqlite3 $DB" 2>/dev/null | tr -d '\r'; }
+CHANGED=$(sql "UPDATE settings SET value=replace(value,']',',\"com.android.shell\"]') WHERE key='watched_packages'; SELECT value FROM settings WHERE key='watched_packages';")
+if ! echo "$CHANGED" | grep -q "com.android.shell"; then
+  echo "SKIPPED: SMS + notification check (no root sqlite3 on this emulator, got '$CHANGED')"
+else
+  sleep 17   # the listener reads the watched apps again every 15 s
+  adb logcat -c
+  send 5556 "Dear UPI user A/C X6337 debited by 61.00 on date 21Dec26 trf to JuiceBar Refno 051484319961 If not u? call-1800111109 for other services-18001234-SBI."
+  sleep 6
+  tap "Need" || { echo "E2E FAIL: no popup for the SMS"; exit 1; }
+  # posted by the "shell" package, which was just added to the watched apps
+  adb shell "cmd notification post -t 'Payment' e2e-pay 'You paid Rs 61.00 to Juice Bar'" >/dev/null
+  sleep 9    # the heads-up banner is gone again
+  shot 06-question-in-popup
+  adb logcat -d -s PaishePipeline:I PaishePopup:I PaisheListener:E AndroidRuntime:E > "$OUT/two-alerts.txt"
+  cat "$OUT/two-alerts.txt"
+  two_fail() { echo "E2E FAIL: $*"; sql "SELECT id,type,amount_paise,status,held,merged_into FROM transactions;"; adb shell dumpsys notification --noredact | grep -i "paishe" | head -20; exit 1; }
+  grep -q "NOTIFICATION: Saved as payment .*asking" "$OUT/two-alerts.txt" || two_fail "the app notification was not read and asked about"
+  [ "$(grep -c "popup shown" "$OUT/two-alerts.txt")" = 1 ] || two_fail "a second popup was opened"
+  grep -q "asking in popup" "$OUT/two-alerts.txt" || two_fail "the question is not inside the open popup"
+  [ "$(sql "SELECT COUNT(*) FROM payments WHERE amount_paise=6100 AND held=0;")" = 1 ] || two_fail "the payment is not counted exactly once"
+  tap "Same payment" || two_fail "no 'Same payment' button"
+  shot 07-after-same-payment
+  [ "$(sql "SELECT COUNT(*) FROM payments WHERE amount_paise=6100;")" = 1 ] || two_fail "'Same payment' did not join them"
+  [ "$(sql "SELECT COUNT(*) FROM evidence WHERE amount_paise=6100;")" = 2 ] || two_fail "an alert was lost"
+  # "Need" was picked before the second alert: it must still be picked
+  tap "Food" && tap "Save" || two_fail "could not answer after the question"
+  [ "$(sql "SELECT status||need_want FROM payments WHERE amount_paise=6100;")" = "DONENEED" ] || two_fail "Save after the question did not work"
+  shot 08-after-saving-joined
+  echo "two alerts, one payment: asked inside the popup, joined, saved"
+
+  # The "Answer" button brings the popup back (reported only: the shade looks different on every phone)
+  send 5556 "Dear UPI user A/C X6337 debited by 62.00 on date 21Dec26 trf to JuiceBar Refno 051484319962 If not u? call-1800111109 for other services-18001234-SBI."
+  sleep 6
+  tap "Later" || true
+  adb shell cmd statusbar expand-notifications; sleep 2
+  if tap "Answer" && adb shell dumpsys window windows | grep -qE "Window\{[0-9a-f]+ u0 Paishe\}"; then echo "Answer button: popup is back"; else echo "WARN: Answer button not confirmed"; fi
+  shot 09-answer-button
+  adb shell cmd statusbar collapse; sleep 1
+  tap "Later" || true
+  sql "UPDATE settings SET value=replace(value,',\"com.android.shell\"','') WHERE key='watched_packages';"
+fi
+
 # ---- Every screen opens without crashing (release build) ----
-# close the queued popup first, so the screenshots show the screens themselves
-tap "Later" || true
 adb logcat -c
 for r in "" transactions reports settings pending tx/1 tx/new setup owed categories watched-apps unrecognized own-names ai-copy ai-paste backup test-tools; do
   name="screen-$(echo "${r:-home}" | tr '/' '-')"
@@ -99,7 +144,8 @@ done
 adb logcat -d -s AndroidRuntime:E ReactNativeJS:E ReactNative:E > "$OUT/screen-errors.txt" || true
 echo "---- screen errors ----"; cat "$OUT/screen-errors.txt" | tail -40
 if grep -q "FATAL EXCEPTION" "$OUT/screen-errors.txt"; then echo "E2E FAIL: crash while opening screens"; exit 1; fi
-for s in 01-sbi-debit-popup-over-home 04-save-without-answers 05-after-saving-first screen-home screen-pending screen-transactions screen-tx-1 screen-tx-new screen-settings; do
+for s in 01-sbi-debit-popup-over-home 04-save-without-answers 05-after-saving-first 06-question-in-popup 07-after-same-payment screen-home screen-pending screen-transactions screen-tx-1 screen-tx-new screen-settings; do
+  [ -f "$OUT/$s.png" ] || continue
   echo "----BEGIN $s PNG BASE64----"; base64 -w0 "$OUT/$s.png"; echo; echo "----END $s PNG BASE64----"
 done
 echo "E2E OK"
