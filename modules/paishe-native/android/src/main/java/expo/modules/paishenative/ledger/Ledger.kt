@@ -92,34 +92,47 @@ class Ledger(
 
   /** The exact same SMS or notification delivered again. */
   private fun sameAlert(a: Alert, key: String, hash: String, claimed: Set<Long>, legacyOnly: Boolean = false): Long? {
-    val rows = db.query("SELECT id, received_at, sent_at, post_key, stmt_import_id FROM evidence WHERE source_key=? AND text_hash=? ORDER BY id DESC", key, hash)
-      .filter { it.l("id")!! !in claimed && (!legacyOnly || it["post_key"] == null) }
+    // the second half of an old join has no sender, so its words are all there is to go by
+    val rows = db.query(
+      "SELECT id, received_at, sent_at, post_key, sender FROM evidence WHERE text_hash=? AND (source_key=? OR (source=? AND sender IS NULL AND decision='LEGACY')) ORDER BY id DESC",
+      hash, key, a.source,
+    ).filter { it.l("id")!! !in claimed && (!legacyOnly || it["post_key"] == null) }
+      .sortedBy { kotlin.math.abs(it.l("received_at")!! - a.receivedAt) }
     for (r in rows) {
       val id = r.l("id")!!
       val sent = r.l("sent_at")
       val gap = kotlin.math.abs(r.l("received_at")!! - a.receivedAt)
+      fun recognised(): Long {
+        if (r["sender"] == null && a.sender != null) db.exec("UPDATE evidence SET source_key=?, sender=? WHERE id=?", key, a.sender, id)
+        return id
+      }
       when (a.source) {
         Sources.SMS -> {
           // the network's time stamp is the same however often the phone hands the message over
           if (sent != null && a.sentAt != null) { if (sent == a.sentAt) return id }
-          else if (gap <= LEGACY_WINDOW) {
+          else if (sent != null) { if (gap <= LEGACY_WINDOW) return id }
+          // saved by an earlier version without the network's time stamp. The same words hours apart
+          // can be a second real payment, so the times must agree when this copy has both.
+          else if (if (a.sentAt == null) gap <= LEGACY_WINDOW else minOf(gap, kotlin.math.abs(r.l("received_at")!! - a.sentAt)) <= LEGACY_SMS_MS) {
             if (a.sentAt != null) db.exec("UPDATE evidence SET sent_at=? WHERE id=?", a.sentAt, id)
-            return id
+            return recognised()
           }
         }
         Sources.NOTIFICATION -> {
           val postKey = r.s("post_key")
           if (postKey == null) {
-            // saved before this version: nothing to compare but the words and the time
-            if (gap <= LEGACY_WINDOW) {
+            // saved before this version, with the time it was posted: still in the shade if that is the
+            // same. Posted at another time it may be a new payment, so that is asked (see candidates).
+            if (gap <= LEGACY_NOTIF_MS) {
               db.exec("UPDATE evidence SET post_key=?, sent_at=? WHERE id=?", a.postKey, a.sentAt, id)
-              return id
+              return recognised()
             }
           } else if (postKey == a.postKey && (sent == a.sentAt || gap < REPOST_MS)) {
             return id
           }
         }
-        else -> if (sent == a.sentAt) return id
+        // a statement line has its own date in it
+        else -> if (sent == null || sent == a.sentAt) return id
       }
     }
     return null
@@ -260,16 +273,35 @@ class Ledger(
     val t = db.one("SELECT * FROM transactions WHERE id=?", txId)!!
     val deleted = t["deleted_at"] != null
     done(evidenceId, kind.name, if (deleted) "$reason as a payment you deleted; not added again" else reason)
-    if (!deleted) {
-      val changes = fillFrom(t, p, db.one("SELECT stmt_import_id FROM evidence WHERE id=?", evidenceId)!!.l("stmt_import_id"))
-      if (changes.isNotEmpty()) {
-        val join = db.insert("INSERT INTO joins(keep_id,evidence_id,how,created_at) VALUES(?,?,'PROOF',?)", txId, evidenceId, clock())
-        val rec = Recorder(db, join)
-        for ((col, v) in changes) rec.set("transactions", txId, col, v)
-      }
-      recompute()
+    if (deleted) return Outcome(kind, txId, evidenceId, reason = reason, deletedMatch = true)
+
+    var join: Recorder? = null
+    val rec = { join ?: Recorder(db, db.insert("INSERT INTO joins(keep_id,evidence_id,how,created_at) VALUES(?,?,'PROOF',?)", txId, evidenceId, clock())).also { join = it } }
+    for ((col, v) in fillFrom(t, p, db.one("SELECT stmt_import_id FROM evidence WHERE id=?", evidenceId)!!.l("stmt_import_id"))) {
+      rec().set("transactions", txId, col, v)
     }
-    return Outcome(kind, txId, evidenceId, reason = reason, deletedMatch = deleted)
+    // what this alert knows can settle open questions about the payment, or raise new ones, just as
+    // if it had come first
+    val now = linkProven(evidenceId, txId, p)
+    joins.closeImpossible(now, rec)
+    val postKey = db.one("SELECT post_key FROM evidence WHERE id=?", evidenceId)?.s("post_key")
+    val key = db.one("SELECT source_key FROM evidence WHERE id=?", evidenceId)!!.s("source_key")!!
+    for (c in candidates(now, evidenceId)) pair(c, now, repost = postKey != null && key in sources(c))
+    recompute()
+    return Outcome(kind, now, evidenceId, reason = reason)
+  }
+
+  /** The alert's numbers can also be on another saved payment: then the two are proven to be one. */
+  private fun linkProven(evidenceId: Long, txId: Long, p: ParsedTx): Long {
+    var id = txId
+    for (r in sameNumber(evidenceId, p)) {
+      val other = current(r.l("tx_id")!!)
+      if (other == id || r.s("type") != p.type.name || r.l("amount_paise") != p.amountPaise) continue
+      if (!compatible(id, other) || saidDifferent(id, other)) continue
+      if (db.long("SELECT COUNT(*) FROM transactions WHERE id IN (?,?) AND deleted_at IS NOT NULL", id, other) != 0L) continue
+      id = joins.joinProven(id, other, "PROOF")
+    }
+    return id
   }
 
   private fun fillFrom(t: Map<String, Any?>, p: ParsedTx, stmtImport: Long?): Map<String, Any?> {
@@ -365,12 +397,14 @@ class Ledger(
     val key = e.s("source_key")!!
     val postKey = e.s("post_key")
     val paid = db.long("SELECT occurred_at FROM transactions WHERE id=?", txId)!!
+    // two lookups instead of one OR, so each can use an index
+    val cols = "e.tx_id AS tx_id, e.type AS type, e.received_at AS received_at, t.occurred_at AS occurred_at"
     val near = db.query(
-      "SELECT e.tx_id AS tx_id, e.type AS type, e.received_at AS received_at, t.occurred_at AS occurred_at " +
-        "FROM evidence e JOIN transactions t ON t.id=e.tx_id " +
-        "WHERE e.amount_paise=? AND e.tx_id<>? AND t.merged_into IS NULL " +
-        "AND (e.received_at BETWEEN ? AND ? OR t.occurred_at BETWEEN ? AND ?)",
-      amount, txId, at - DAY, at + DAY, paid - DAY, paid + DAY,
+      "SELECT $cols FROM evidence e CROSS JOIN transactions t ON t.id=e.tx_id " +
+        "WHERE e.amount_paise=? AND e.received_at BETWEEN ? AND ? AND e.tx_id<>? AND t.merged_into IS NULL " +
+        "UNION SELECT $cols FROM transactions t CROSS JOIN evidence e ON e.tx_id=t.id " +
+        "WHERE t.occurred_at BETWEEN ? AND ? AND +e.amount_paise=? AND t.id<>? AND t.merged_into IS NULL",
+      amount, at - DAY, at + DAY, txId, paid - DAY, paid + DAY, amount, txId,
     ).filter { moneyIn(TxType.valueOf(it.s("type")!!)) == incoming }
     val gap = HashMap<Long, Long>()
     for (r in near) {
@@ -378,39 +412,47 @@ class Ledger(
       val d = minOf(kotlin.math.abs(r.l("received_at")!! - at), kotlin.math.abs(r.l("occurred_at")!! - paid))
       gap[id] = minOf(d, gap[id] ?: Long.MAX_VALUE)
     }
+    if (gap.isEmpty()) return emptyList()
+    val mine = known(txId)
     return gap.keys.filter { other ->
+      val theirs = known(other)
       // one source reporting twice means two payments, unless it is the same notification posted again
-      val repost = postKey != null && db.long(
-        "SELECT COUNT(*) FROM evidence WHERE tx_id=? AND source_key=? AND post_key=? AND text_hash=?",
-        other, key, postKey, e.s("text_hash"),
-      )!! > 0
-      (repost || sources(other).none { it == key }) && compatible(txId, other)
+      // (an earlier version didn't keep what tells them apart)
+      val repost = postKey != null && theirs.alerts.any {
+        it.s("source_key") == key && it.s("text_hash") == e.s("text_hash") &&
+          (it.s("post_key") == postKey || (it["post_key"] == null && it.s("decision") == "LEGACY"))
+      }
+      (repost || mine.sources.none { it in theirs.sources }) && compatible(mine, theirs)
     }.sortedWith(compareBy({ gap[it] }, { it }))
   }
 
+  /** Everything the alerts of one payment say about which payment it is. */
+  private class Known(val alerts: List<Map<String, Any?>>) {
+    val sources = alerts.map { it.s("source_key")!! }.toSet()
+    val refs = alerts.mapNotNull { it.s("upi_ref") }.toSet()
+    val accounts = alerts.mapNotNull { it.s("account_last4") }.toSet()
+    val appIds = alerts.filter { it["app_txn_id"] != null }
+      .groupBy({ appOf(it.s("source_key")!!) }, { it.s("app_txn_id")!! }).mapValues { it.value.toSet() }
+  }
+
+  private fun known(txId: Long) =
+    Known(db.query("SELECT source_key, post_key, text_hash, decision, upi_ref, app_txn_id, account_last4 FROM evidence WHERE tx_id=?", txId))
+
   /** No ref number of the same kind, and no account, says these are two different payments. */
-  internal fun compatible(a: Long, b: Long): Boolean {
-    val ra = refsOf(a)
-    val rb = refsOf(b)
-    if (ra.isNotEmpty() && rb.isNotEmpty() && ra.none { it in rb }) return false
-    val ia = appIdsOf(a)
-    val ib = appIdsOf(b)
-    for ((app, ids) in ia) if (ib[app] != null && ids.none { it in ib[app]!! }) return false
-    val aa = accountsOf(a)
-    val ab = accountsOf(b)
-    if (aa.isNotEmpty() && ab.isNotEmpty() && aa.none { accountsAgree(ab, it) }) return false
+  internal fun compatible(a: Long, b: Long): Boolean = compatible(known(a), known(b))
+
+  private fun compatible(a: Known, b: Known): Boolean {
+    if (a.refs.isNotEmpty() && b.refs.isNotEmpty() && a.refs.none { it in b.refs }) return false
+    for ((app, ids) in a.appIds) if (b.appIds[app] != null && ids.none { it in b.appIds[app]!! }) return false
+    if (a.accounts.isNotEmpty() && b.accounts.isNotEmpty() && a.accounts.none { accountsAgree(b.accounts, it) }) return false
     return true
   }
 
   internal fun sources(txId: Long): List<String> =
     db.query("SELECT DISTINCT source_key FROM evidence WHERE tx_id=?", txId).map { it.s("source_key")!! }
 
-  private fun refsOf(txId: Long): Set<String> =
+  internal fun refsOf(txId: Long): Set<String> =
     db.query("SELECT DISTINCT upi_ref FROM evidence WHERE tx_id=? AND upi_ref IS NOT NULL", txId).map { it.s("upi_ref")!! }.toSet()
-
-  private fun appIdsOf(txId: Long): Map<String, Set<String>> =
-    db.query("SELECT source_key, app_txn_id FROM evidence WHERE tx_id=? AND app_txn_id IS NOT NULL", txId)
-      .groupBy({ appOf(it.s("source_key")!!) }, { it.s("app_txn_id")!! }).mapValues { it.value.toSet() }
 
   private fun accountsOf(txId: Long): Set<String> =
     db.query("SELECT DISTINCT account_last4 FROM evidence WHERE tx_id=? AND account_last4 IS NOT NULL", txId).map { it.s("account_last4")!! }.toSet()
@@ -423,10 +465,29 @@ class Ledger(
 
   /** [repost]: the newer one is probably the older one's notification posted again. */
   internal fun pair(x: Long, y: Long, repost: Boolean = false) {
+    if (x == y || saidDifferent(x, y)) return
     db.exec(
       "INSERT OR IGNORE INTO pairs(tx_a,tx_b,status,repost,created_at) VALUES(?,?,'OPEN',?,?)",
       minOf(x, y), maxOf(x, y), if (repost) 1 else 0, clock(),
     )
+  }
+
+  /** He already said these two are different, maybe before one of them was joined into what it is now. */
+  private fun saidDifferent(x: Long, y: Long): Boolean {
+    val xs = withJoined(x)
+    val ys = withJoined(y).toSet()
+    return xs.any { a ->
+      db.query("SELECT tx_a, tx_b FROM pairs WHERE status='DIFFERENT' AND (tx_a=? OR tx_b=?)", a, a)
+        .any { (if (it.l("tx_a") == a) it.l("tx_b") else it.l("tx_a")) in ys }
+    }
+  }
+
+  /** A payment and every payment joined into it. */
+  private fun withJoined(txId: Long): List<Long> {
+    val all = mutableListOf(txId)
+    var i = 0
+    while (i < all.size) for (r in db.query("SELECT id FROM transactions WHERE merged_into=?", all[i++])) if (r.l("id")!! !in all) all.add(r.l("id")!!)
+    return all
   }
 
   internal fun flag(txId: Long, kind: String, detail: String) {
@@ -458,41 +519,22 @@ class Ledger(
         "WHERE d.type='DEBIT' AND r.type='REFUND' AND d.deleted_at IS NULL AND d.merged_into IS NULL AND r.deleted_at IS NULL AND r.merged_into IS NULL)",
     )
 
-    db.exec("UPDATE transactions SET held=0 WHERE held<>0")
-    val open = db.query(
-      "SELECT p.tx_a AS a, p.tx_b AS b, p.repost AS repost FROM pairs p JOIN transactions x ON x.id=p.tx_a JOIN transactions y ON y.id=p.tx_b " +
-        "WHERE p.status='OPEN' AND x.merged_into IS NULL AND y.merged_into IS NULL",
-    )
-    val parent = HashMap<Long, Long>()
-    fun root(x: Long): Long { var i = x; while (parent.getOrPut(i) { i } != i) i = parent[i]!!; return i }
-    for (p in open) parent[root(p.l("a")!!)] = root(p.l("b")!!)
-    val reposts = open.filter { it.l("repost") == 1L }.map { it.l("b")!! }.toSet()
-    for (group in parent.keys.toList().groupBy { root(it) }.values) hold(group, reposts)
-    db.exec("UPDATE transactions SET held=1 WHERE id IN (SELECT tx_id FROM flags WHERE kind='UNKNOWN_SENDER' AND status='OPEN')")
-  }
-
-  private data class Member(val id: Long, val sources: List<String>, val deleted: Boolean, val answered: Boolean)
-
-  /**
-   * One source never reports a payment twice, so a group of look-alikes holds at least as many real
-   * payments as its busiest source has in it. That many are counted; the rest wait.
-   */
-  private fun hold(ids: List<Long>, reposts: Set<Long>) {
-    val members = ids.sorted().map { id ->
-      val t = db.one("SELECT deleted_at, status, user_edited FROM transactions WHERE id=?", id)!!
-      // a notification posted again adds nothing to how many payments there were
-      val from = if (id in reposts) emptyList() else sources(id)
-      Member(id, from, t["deleted_at"] != null, t.s("status") == "DONE" || t.l("user_edited") == 1L)
-    }
-    val bySource = members.flatMap { m -> m.sources.map { it to m } }.groupBy({ it.first }, { it.second })
-    val k = bySource.values.maxOfOrNull { it.size } ?: 1
-    // of the busiest sources, count the one whose payments he has done most with
-    val best = bySource.entries.filter { it.value.size == k }.maxWithOrNull(
-      compareBy<Map.Entry<String, List<Member>>>({ e -> e.value.count { it.deleted } }, { e -> e.value.count { it.answered } })
-        .thenByDescending { e -> e.value.minOf { it.id } },
-    )
-    val counted = best?.value?.map { it.id }?.toSet() ?: setOf(members.first().id)
-    for (m in members) if (m.id !in counted) db.exec("UPDATE transactions SET held=1 WHERE id=?", m.id)
+    val unknown = db.query("SELECT tx_id FROM flags WHERE kind='UNKNOWN_SENDER' AND status='OPEN'").map { it.l("tx_id")!! }.toSet()
+    val open = db.query("SELECT tx_a, tx_b FROM pairs WHERE status='OPEN'").map { it.l("tx_a")!! to it.l("tx_b")!! }
+    val nodes = db.query(
+      "SELECT id, occurred_at, deleted_at, out_of_totals, status, user_edited FROM transactions WHERE merged_into IS NULL AND " +
+        "id IN (SELECT tx_a FROM pairs WHERE status='OPEN' UNION SELECT tx_b FROM pairs WHERE status='OPEN')",
+    ).filter { it.l("id") !in unknown } // not counted anyway, so it can't stand in for one that is
+      .map {
+        Counting.Node(
+          it.l("id")!!, it.l("occurred_at")!!, gone = it["deleted_at"] != null || it.s("out_of_totals") == "REVERSED",
+          answered = it.s("status") == "DONE" || it.l("user_edited") == 1L,
+        )
+      }
+    val hold = Counting.held(nodes, open) + unknown
+    val before = db.query("SELECT id FROM transactions WHERE held<>0").map { it.l("id")!! }.toSet()
+    for (id in before - hold) db.exec("UPDATE transactions SET held=0 WHERE id=?", id)
+    for (id in hold - before) db.exec("UPDATE transactions SET held=1 WHERE id=?", id)
   }
 
   // ------------------------------------------------------------ "Same payment?" and undo
@@ -505,6 +547,19 @@ class Ledger(
 
   /** "These were two payments": an alert joined by its number becomes a payment of its own. */
   fun separate(evidenceId: Long): Long? = joins.separate(evidenceId)
+
+  /**
+   * Before an import is undone: takes its payments out of the ones they were joined into, so they can go.
+   * One that something else also reported, or that he edited, stays joined. [column]: import_id or stmt_import_id.
+   */
+  internal fun releaseImport(column: String, importId: Long) {
+    for (j in db.query(
+      "SELECT j.id AS id FROM joins j JOIN transactions d ON d.id=j.drop_id WHERE j.undone_at IS NULL AND d.$column=? AND d.user_edited=0 " +
+        "AND NOT EXISTS (SELECT 1 FROM join_changes c JOIN evidence e ON e.id=c.row_id WHERE c.join_id=j.id AND c.tbl='evidence' AND COALESCE(e.$column,-1)<>?) " +
+        "ORDER BY j.id DESC",
+      importId, importId,
+    )) joins.undo(j.l("id")!!)
+  }
 
   /** A question about one payment ("is this real?", "number clash") is answered. */
   fun resolveFlag(txId: Long, kind: String, keep: Boolean) = db.tx {
@@ -558,6 +613,8 @@ class Ledger(
     /** A notification posted again within seconds with the same words is the same one. */
     const val REPOST_MS = 10_000L
     private const val LEGACY_WINDOW = 36 * 60 * 60 * 1000L
+    private const val LEGACY_SMS_MS = 10 * 60 * 1000L
+    private const val LEGACY_NOTIF_MS = 60 * 1000L
 
     fun moneyIn(t: TxType) = t != TxType.DEBIT
 

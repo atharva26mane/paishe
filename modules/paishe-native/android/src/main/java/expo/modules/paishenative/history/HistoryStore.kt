@@ -291,6 +291,7 @@ class HistoryStore(val db: SqlDb, private val clock: () -> Long = { System.curre
     val imp = getImport(importId) ?: error("No such import")
     check(imp.status == "IMPORTED") { "Only a finished import can be undone" }
     val ledger = Ledger(db, clock = clock)
+    ledger.releaseImport("import_id", importId)
     // messages this import filed under payments that were saved before it
     for (e in db.query(
       "SELECT e.id AS id FROM evidence e JOIN transactions t ON t.id=e.tx_id WHERE e.import_id=? AND COALESCE(t.import_id,-1)<>? AND t.deleted_at IS NULL",

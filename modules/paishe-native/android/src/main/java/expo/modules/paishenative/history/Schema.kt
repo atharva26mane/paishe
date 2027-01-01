@@ -404,9 +404,11 @@ object Schema {
       )
       """.trimIndent(),
     )
-    for (col in listOf("tx_id", "text_hash", "upi_ref", "app_txn_id", "amount_paise", "post_key", "decision")) {
+    for (col in listOf("tx_id", "text_hash", "upi_ref", "app_txn_id", "post_key", "decision", "unrec_id")) {
       db.exec("CREATE INDEX IF NOT EXISTS idx_ev_$col ON evidence($col)")
     }
+    db.exec("CREATE INDEX IF NOT EXISTS idx_ev_amount ON evidence(amount_paise, received_at)")
+    db.exec("CREATE INDEX IF NOT EXISTS idx_tx_merged ON transactions(merged_into)")
     db.exec(
       """
       CREATE TABLE IF NOT EXISTS pairs (
@@ -447,6 +449,8 @@ object Schema {
       )
       """.trimIndent(),
     )
+    db.exec("CREATE INDEX IF NOT EXISTS idx_pairs_b ON pairs(tx_b)")
+    db.exec("CREATE INDEX IF NOT EXISTS idx_pairs_status ON pairs(status)")
     // what a join changed, so undo can put every value back (old/new keep their SQLite types)
     db.exec(
       """
@@ -462,6 +466,7 @@ object Schema {
       )
       """.trimIndent(),
     )
+    db.exec("CREATE INDEX IF NOT EXISTS idx_join_changes ON join_changes(join_id)")
     db.exec("ALTER TABLE import_staging ADD COLUMN sent_at INTEGER")
     db.exec("CREATE VIEW IF NOT EXISTS payments AS SELECT * FROM transactions WHERE deleted_at IS NULL AND merged_into IS NULL")
     Migration4.run(db)

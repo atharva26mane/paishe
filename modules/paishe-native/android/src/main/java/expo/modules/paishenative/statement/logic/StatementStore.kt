@@ -165,6 +165,16 @@ class StatementStore(
     check(imp.s("status") == "IMPORTED") { "Only a finished import can be undone" }
     val ledger = Ledger(db, zone, clock)
     var restored = 0
+    ledger.releaseImport("stmt_import_id", importId)
+    // details an import made before version 4 filled in; only if nothing changed them since
+    for (f in db.query("SELECT * FROM statement_fills WHERE import_id=? ORDER BY id DESC", importId)) {
+      val col = f.s("field")!!
+      if (col !in setOf("merchant", "merchant_raw", "name_key", "upi_ref", "account_last4", "txn_id")) continue
+      restored += db.update(
+        "UPDATE transactions SET $col=? WHERE id=? AND $col IS ? AND user_edited=0",
+        f.s("old_value"), f.l("tx_id"), f.s("new_value"),
+      )
+    }
     for (e in db.query(
       "SELECT e.id AS id FROM evidence e JOIN transactions t ON t.id=e.tx_id WHERE e.stmt_import_id=? AND COALESCE(t.stmt_import_id,-1)<>? AND t.deleted_at IS NULL",
       importId, importId,

@@ -50,14 +50,36 @@ internal class Joins(private val ledger: Ledger) {
     val deleted = listOf(ta, tb).firstOrNull { it["deleted_at"] != null }?.l("id")
     val clash = if (deleted != null) emptyList() else conflicts(ta, tb)
     if (clash.isNotEmpty() && keepId != a && keepId != b) return@tx Decided.Conflict(clash)
-    // a deleted payment stays deleted; otherwise his pick, then the one he answered, then the older
-    val keep = deleted
-      ?: keepId?.takeIf { it == a || it == b }
-      ?: listOf(ta, tb).sortedWith(compareBy({ if (it.s("status") == "DONE") 0 else 1 }, { it.l("held") }, { it.l("id") })).first().l("id")!!
+    // a deleted payment stays deleted; otherwise his pick
+    val keep = deleted ?: keepId?.takeIf { it == a || it == b } ?: best(ta, tb)
     val drop = if (keep == a) b else a
     val join = merge(keep, drop, "YOU", pair)
     ledger.recompute()
     Decided.Joined(keep, drop, join)
+  }
+
+  /** Whose details to keep when he didn't say: the one he edited, then the one that is done, then the one that counts, then the older. */
+  private fun best(a: Map<String, Any?>, b: Map<String, Any?>): Long =
+    listOf(a, b).sortedWith(
+      compareBy({ if (it.l("user_edited") == 1L) 0 else 1 }, { if (it.s("status") == "DONE") 0 else 1 }, { it.l("held") }, { it.l("id") }),
+    ).first().l("id")!!
+
+  /**
+   * Two payments proven to be one (same number, amount and type): joined, unless they have details
+   * that disagree, which he is asked about. Returns the payment [x] is part of now.
+   */
+  fun joinProven(x: Long, y: Long, how: String): Long {
+    val tx = tx(x)!!
+    val ty = tx(y)!!
+    if (conflicts(tx, ty).isNotEmpty()) {
+      ledger.pair(x, y)
+      return x
+    }
+    val keep = best(tx, ty)
+    val drop = if (keep == x) y else x
+    val open = db.one("SELECT id FROM pairs WHERE tx_a=? AND tx_b=? AND status='OPEN'", minOf(x, y), maxOf(x, y))?.l("id")
+    merge(keep, drop, how, open)
+    return keep
   }
 
   /** Details both have and that disagree. A name written two ways is not a disagreement. */
@@ -72,6 +94,8 @@ internal class Joins(private val ledger: Ledger) {
     differ("need_want", "Need / Want")
     differ("note", "note")
     differ("type", "type")
+    // the alerts agree on the amount, so a difference is his own editing
+    if (a.l("user_edited") == 1L && b.l("user_edited") == 1L) differ("amount_paise", "amount")
     val sa = splits(a.l("id")!!)
     val sb = splits(b.l("id")!!)
     if (sa.isNotEmpty() && sb.isNotEmpty() && sa != sb) out.add("split")
@@ -115,7 +139,12 @@ internal class Joins(private val ledger: Ledger) {
     for (t in listOf("evidence", "unrecognized", "scanned_sms", "statement_fills")) {
       for (r in db.query("SELECT rowid AS r FROM $t WHERE tx_id=?", drop)) rec.set(t, r.l("r")!!, "tx_id", keep)
     }
+    val dropKnown = db.long("SELECT COUNT(*) FROM flags WHERE tx_id=? AND kind='UNKNOWN_SENDER' AND status='OPEN'", drop) == 0L
     for (f in db.query("SELECT id, kind FROM flags WHERE tx_id=? AND status='OPEN'", drop)) rec.set("flags", f.l("id")!!, "status", "DONE")
+    // a sender Paishe doesn't know is vouched for by the other alert
+    if (dropKnown) {
+      for (f in db.query("SELECT id FROM flags WHERE tx_id=? AND kind='UNKNOWN_SENDER' AND status='OPEN'", keep)) rec.set("flags", f.l("id")!!, "status", "DONE")
+    }
     rec.set("transactions", drop, "merged_into", keep)
 
     if (pairId != null) {
@@ -123,18 +152,41 @@ internal class Joins(private val ledger: Ledger) {
       rec.set("pairs", pairId, "decided_at", ledger.clock())
     }
     // other open questions about the joined payment now ask about the one that is left
-    for (p in db.query("SELECT id, tx_a, tx_b FROM pairs WHERE status='OPEN' AND (tx_a=? OR tx_b=?)", drop, drop)) {
+    for (p in db.query("SELECT id, tx_a, tx_b, repost FROM pairs WHERE status='OPEN' AND (tx_a=? OR tx_b=?)", drop, drop)) {
+      val id = p.l("id")!!
       val other = if (p.l("tx_a") == drop) p.l("tx_b")!! else p.l("tx_a")!!
-      val exists = db.long("SELECT COUNT(*) FROM pairs WHERE tx_a=? AND tx_b=?", minOf(other, keep), maxOf(other, keep))!! > 0
-      if (exists || other == keep || !ledger.compatible(keep, other) || ledger.sources(other).any { it in ledger.sources(keep) }) {
-        rec.set("pairs", p.l("id")!!, "status", "CLOSED")
+      val twin = db.one("SELECT id, status FROM pairs WHERE tx_a=? AND tx_b=?", minOf(other, keep), maxOf(other, keep))
+      if (twin != null || other == keep) {
+        rec.set("pairs", id, "status", "CLOSED")
+        if (twin?.s("status") == "OPEN" && p.l("repost") == 1L) rec.set("pairs", twin.l("id")!!, "repost", 1L)
       } else {
-        rec.set("pairs", p.l("id")!!, "tx_a", minOf(other, keep))
-        rec.set("pairs", p.l("id")!!, "tx_b", maxOf(other, keep))
+        // by way of a number no payment has: halfway, (tx_a, tx_b) could be a pair that already exists
+        rec.set("pairs", id, "tx_a", -id)
+        rec.set("pairs", id, "tx_b", maxOf(other, keep))
+        rec.set("pairs", id, "tx_a", minOf(other, keep))
       }
     }
+    // and "different from the joined one" means different from this one
+    for (p in db.query("SELECT tx_a, tx_b FROM pairs WHERE status='DIFFERENT' AND (tx_a=? OR tx_b=?)", drop, drop)) {
+      val other = if (p.l("tx_a") == drop) p.l("tx_b")!! else p.l("tx_a")!!
+      db.one("SELECT id FROM pairs WHERE tx_a=? AND tx_b=? AND status='OPEN'", minOf(other, keep), maxOf(other, keep))
+        ?.let { rec.set("pairs", it.l("id")!!, "status", "DIFFERENT") }
+    }
+    closeImpossible(keep) { rec }
     join
   }
+
+  /** Open questions whose answer is known now: the two have different numbers or accounts, or each has its own alert from one source. */
+  fun closeImpossible(txId: Long, rec: () -> Recorder) {
+    for (p in db.query("SELECT id, tx_a, tx_b, repost FROM pairs WHERE status='OPEN' AND (tx_a=? OR tx_b=?)", txId, txId)) {
+      val other = if (p.l("tx_a") == txId) p.l("tx_b")!! else p.l("tx_a")!!
+      val twoAlerts = p.l("repost") != 1L && ledger.sources(other).any { it in ledger.sources(txId) } && !typeQuestion(txId, other)
+      if (twoAlerts || !ledger.compatible(txId, other)) rec().set("pairs", p.l("id")!!, "status", "CLOSED")
+    }
+  }
+
+  /** Asked because the two share a number but not the kind of payment or his details; that stays a question. */
+  private fun typeQuestion(a: Long, b: Long): Boolean = ledger.refsOf(a).any { it in ledger.refsOf(b) }
 
   /** A split or a repayment must count once after the join. */
   private fun moveMoneyOwed(rec: Recorder, keep: Long, drop: Long, keepDeleted: Boolean) {
@@ -175,9 +227,51 @@ internal class Joins(private val ledger: Ledger) {
     }
   }
 
-  /** Puts back every value the join changed (a value edited since then is left alone). */
+  /**
+   * Takes a join apart. Joins made on top of it are taken apart first and made again after, so the
+   * order he undoes them in doesn't matter.
+   */
   fun undo(joinId: Long): Boolean = db.tx {
     val j = db.one("SELECT * FROM joins WHERE id=? AND undone_at IS NULL", joinId) ?: return@tx false
+    val later = mutableListOf<Map<String, Any?>>()
+    val part = partOf(j)
+    for (r in db.query("SELECT * FROM joins WHERE id>? AND undone_at IS NULL ORDER BY id", joinId)) {
+      val its = partOf(r)
+      if (its.none { it in part }) continue
+      part.addAll(its)
+      if (r["drop_id"] != null) later.add(r) // an alert joined by its number changes nothing that is in the way
+    }
+    for (r in later.reversed()) putBack(r.l("id")!!)
+    putBack(joinId)
+    if (j["drop_id"] != null) moveLateAlerts(j)
+    for (r in later) {
+      val keep = r.l("keep_id")!!
+      val drop = r.l("drop_id")!!
+      if (tx(keep)?.get("merged_into") != null || tx(drop)?.get("merged_into") != null) continue
+      val pair = db.one("SELECT id FROM pairs WHERE tx_a=? AND tx_b=? AND status='OPEN'", minOf(keep, drop), maxOf(keep, drop))?.l("id")
+      // he answered about the joined payment; if these two were never asked about, that answer no longer says which
+      if (pair == null && (r.s("how") == "YOU" || !ledger.compatible(keep, drop))) continue
+      merge(keep, drop, r.s("how")!!, pair)
+    }
+    ledger.recompute()
+    true
+  }
+
+  /** The payments a join is about: the two, and every payment in a question it moved or closed. */
+  private fun partOf(j: Map<String, Any?>): MutableSet<Long> {
+    val part = listOfNotNull(j.l("keep_id"), j.l("drop_id")).toMutableSet()
+    for (p in db.query(
+      "SELECT p.tx_a AS a, p.tx_b AS b, c.col AS col, c.old_value AS old FROM join_changes c JOIN pairs p ON p.id=c.row_id WHERE c.join_id=? AND c.tbl='pairs'", j["id"],
+    )) {
+      part.add(p.l("a")!!)
+      part.add(p.l("b")!!)
+      if (p.s("col") == "tx_a" || p.s("col") == "tx_b") p.l("old")!!.let { if (it > 0) part.add(it) }
+    }
+    return part
+  }
+
+  /** Puts back every value the join changed (a value edited since then is left alone). */
+  private fun putBack(joinId: Long) {
     val changes = db.query("SELECT * FROM join_changes WHERE join_id=? ORDER BY id DESC", joinId)
     // deleted rows first, whole
     val deleted = changes.filter { it.s("op") == "DEL" }.groupBy { it.s("tbl")!! to it.l("row_id")!! }
@@ -188,22 +282,55 @@ internal class Joins(private val ledger: Ledger) {
       )
     }
     for (c in changes.filter { it.s("op") == "SET" }) {
-      db.exec(
-        "UPDATE ${c.s("tbl")} SET ${c.s("col")}=? WHERE rowid=? AND ${c.s("col")} IS ?",
-        c["old_value"], c.l("row_id"), c["new_value"],
-      )
+      val (tbl, col, row) = Triple(c.s("tbl")!!, c.s("col")!!, c.l("row_id")!!)
+      if (col == "paid_paise") {
+        // a friend may have paid back more since: only this join's part comes off
+        db.exec("UPDATE owed SET paid_paise=MAX(0, paid_paise + ?) WHERE id=?", c.l("old_value")!! - c.l("new_value")!!, row)
+        db.exec("UPDATE owed SET settled_at=NULL WHERE id=? AND paid_paise<amount_paise", row)
+        continue
+      }
+      db.exec("UPDATE $tbl SET $col=? WHERE rowid=? AND $col IS ?", c["old_value"], row, c["new_value"])
     }
-    db.exec("UPDATE joins SET undone_at=? WHERE id=?", ledger.clock(), j.l("id"))
-    ledger.recompute()
-    true
+    db.exec("UPDATE joins SET undone_at=? WHERE id=?", ledger.clock(), joinId)
+  }
+
+  /** Alerts that came in after the join and carry the other payment's number go with that payment. */
+  private fun moveLateAlerts(j: Map<String, Any?>) {
+    val keep = j.l("keep_id")!!
+    val drop = j.l("drop_id")!!
+    val refs = ledger.refsOf(drop)
+    for (e in db.query("SELECT id, upi_ref FROM evidence WHERE tx_id=? AND created_at>? AND upi_ref IS NOT NULL ORDER BY id", keep, j.l("created_at"))) {
+      if (e.s("upi_ref") !in refs) continue
+      for (p in db.query("SELECT id FROM joins WHERE evidence_id=? AND undone_at IS NULL ORDER BY id DESC", e.l("id"))) putBack(p.l("id")!!)
+      db.exec("UPDATE evidence SET tx_id=? WHERE id=?", drop, e.l("id"))
+    }
   }
 
   /** An alert joined by its number becomes its own payment, and the two are never asked about again. */
   fun separate(evidenceId: Long): Long? = db.tx {
     val e = db.one("SELECT * FROM evidence WHERE id=?", evidenceId) ?: return@tx null
-    val from = e.l("tx_id") ?: return@tx null
-    if (db.long("SELECT COUNT(*) FROM evidence WHERE tx_id=? AND id<>?", from, evidenceId) == 0L) return@tx null
+    val was = e.l("tx_id") ?: return@tx null
+    if (db.long("SELECT COUNT(*) FROM evidence WHERE tx_id=? AND id<>?", was, evidenceId) == 0L) return@tx null
+    // it came along when he joined two payments (or is the one the others were joined to): that join
+    // is what was wrong
+    val joined = "SELECT j.id AS id, j.keep_id AS keep_id, j.drop_id AS drop_id, c.row_id AS e FROM joins j JOIN join_changes c ON c.join_id=j.id " +
+      "WHERE j.undone_at IS NULL AND j.drop_id IS NOT NULL AND c.tbl='evidence' AND c.row_id"
+    val moved = db.one("$joined=? ORDER BY j.id LIMIT 1", evidenceId) ?: run {
+      val came = db.query("$joined IN (SELECT id FROM evidence WHERE tx_id=?) ORDER BY j.id", was)
+      val cameIds = came.map { it.l("e")!! }.toSet()
+      val all = db.query("SELECT id, upi_ref FROM evidence WHERE tx_id=?", was)
+      // a later alert with a joined one's number belongs with that one
+      val numbers = all.filter { it.l("id") in cameIds }.mapNotNull { it.s("upi_ref") }.toSet()
+      val alone = all.none { it.l("id") != evidenceId && it.l("id") !in cameIds && it.s("upi_ref") !in numbers }
+      came.firstOrNull { it.l("keep_id") == was }.takeIf { alone }
+    }
+    if (moved != null) {
+      undo(moved.l("id")!!)
+      differentNow(ledger.current(moved.l("keep_id")!!), ledger.current(moved.l("drop_id")!!))
+      return@tx db.long("SELECT tx_id FROM evidence WHERE id=?", evidenceId)
+    }
     for (j in db.query("SELECT id FROM joins WHERE evidence_id=? AND undone_at IS NULL ORDER BY id DESC", evidenceId)) undo(j.l("id")!!)
+    val from = ledger.current(was)
     val source = e.s("source")!!
     val p = ParsedTx(
       type = TxType.valueOf(e.s("type") ?: return@tx null), amountPaise = e.l("amount_paise")!!, merchantOrPerson = e.s("name"),
@@ -213,9 +340,13 @@ internal class Joins(private val ledger: Ledger) {
     )
     val id = ledger.insert(evidenceId, p, false)
     db.exec("UPDATE evidence SET tx_id=?, decision='NEW', reason='you said this is a different payment' WHERE id=?", id, evidenceId)
-    ledger.pair(from, id)
-    db.exec("UPDATE pairs SET status='DIFFERENT', decided_at=? WHERE tx_a=? AND tx_b=?", ledger.clock(), minOf(from, id), maxOf(from, id))
-    ledger.recompute()
+    differentNow(from, id)
     id
+  }
+
+  private fun differentNow(x: Long, y: Long) {
+    ledger.pair(x, y)
+    db.exec("UPDATE pairs SET status='DIFFERENT', decided_at=? WHERE tx_a=? AND tx_b=?", ledger.clock(), minOf(x, y), maxOf(x, y))
+    ledger.recompute()
   }
 }
