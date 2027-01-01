@@ -136,6 +136,99 @@ class StatementStoreTest {
 
   private fun paise() = count("SELECT COALESCE(SUM(amount_paise),0) FROM payments WHERE held=0")
 
+  @Test fun undoKeepsAPaymentAnotherImportHasWordForWord() {
+    val one = row(1, 2000, "600000000001")
+    for (firstGoesFirst in listOf(true, false)) {
+      val a = store.commit(read(one, row(3, 700, "600000000003")), null)
+      val b = store.commit(read(one, row(2, 3000, "600000000002")), null)
+      assertEquals(listOf(1, 1), listOf(b.added, b.already))
+      assertEquals(5700L, paise())
+      val (x, y) = if (firstGoesFirst) a to b else b to a
+      val u = store.undo(x.importId)
+      assertEquals(listOf(1, if (firstGoesFirst) 1 else 0), listOf(u.removed, u.kept))
+      assertEquals(if (firstGoesFirst) 5000L else 2700L, paise())
+      // nobody else has it now, so it goes, and nothing of either import is left
+      store.undo(y.importId)
+      for (t in listOf("transactions", "evidence", "statement_fills")) assertEquals(t, 0L, count("SELECT COUNT(*) FROM $t"))
+    }
+  }
+
+  @Test fun threeImportsOfOneLineInAnyUndoOrder() {
+    val f = read(row(1, 2000, "600000000001"), row(2, 4500, null, txn = null))
+    for (order in listOf(listOf(0, 1, 2), listOf(0, 2, 1), listOf(1, 0, 2), listOf(1, 2, 0), listOf(2, 0, 1), listOf(2, 1, 0))) {
+      val ids = List(3) { store.commit(f, null).importId }
+      assertEquals(2L, count("SELECT COUNT(*) FROM evidence"))
+      store.undo(ids[order[0]])
+      assertEquals("$order", 6500L, paise())
+      store.undo(ids[order[1]])
+      assertEquals("$order", 6500L, paise())
+      // replaying while one import is left still adds nothing
+      assertEquals(0, store.commit(f, null).also { store.undo(it.importId) }.added)
+      assertEquals("$order", 6500L, paise())
+      store.undo(ids[order[2]])
+      assertEquals("$order", 0L, count("SELECT COUNT(*) FROM transactions"))
+    }
+  }
+
+  @Test fun twoEqualLinesInTwoFilesStayTwo() {
+    val tea = row(1, 2000, null, txn = null, time = t0)
+    val f = read(tea, tea.copy(lineNo = 2)) // the same words, no number: two teas
+    val a = store.commit(f, null)
+    val b = store.commit(f, null)
+    val c = store.commit(f, null)
+    assertEquals(listOf(2, 0, 0), listOf(a.added, b.added, c.added))
+    store.undo(a.importId)
+    assertEquals(4000L, paise())
+    assertEquals(2, store.commit(f, null).already)
+    store.undo(b.importId)
+    store.undo(c.importId)
+    assertEquals(4000L, paise())
+  }
+
+  @Test fun undoWithALiveAlertAHandEditOrAJoinAndASecondImport() {
+    // in the live SMS: details stay filled while one import still has them
+    val id = smsTx(4500, t0 + 60 * min, "500000000001", null, acct = "")
+    val f = read(row(1, 4500, "500000000001"))
+    val a = store.commit(f, null)
+    val b = store.commit(f, null)
+    store.undo(a.importId)
+    assertEquals("Fake Tea Stall", db.one("SELECT merchant FROM transactions WHERE id=?", id)!!.s("merchant"))
+    store.undo(b.importId)
+    val t = db.one("SELECT * FROM transactions WHERE id=?", id)!!
+    assertNull(t.s("merchant"))
+    assertEquals(4500L, paise())
+
+    // he joined two statement payments; only the dropped one is also in the second file
+    val x = store.commit(read(row(11, 9900, "500000000011", app = StatementApp.GPAY), row(12, 9900, null, txn = null, time = t0 + 11 * 60 * min)), null)
+    val ids = db.query("SELECT id FROM transactions WHERE amount_paise=9900 ORDER BY id").map { it.l("id")!! }
+    val ledger = Ledger(db, java.time.ZoneId.of("Asia/Kolkata")) { now++ }
+    ledger.decidePair(ids[0], ids[1], same = true, keepId = ids[0])
+    val both = paise()
+    assertEquals(4500L + 9900, both)
+    val y = store.commit(read(row(12, 9900, null, txn = null, time = t0 + 11 * 60 * min)), null)
+    assertEquals(0, y.added)
+    store.undo(x.importId)
+    assertEquals(both, paise())
+    store.undo(y.importId)
+    assertEquals(4500L, paise())
+
+    // edited by hand: stays whatever is undone
+    val p = store.commit(read(row(21, 800, "500000000021")), null)
+    val q = store.commit(read(row(21, 800, "500000000021")), null)
+    db.exec("UPDATE transactions SET user_edited=1 WHERE amount_paise=800")
+    store.undo(p.importId)
+    store.undo(q.importId)
+    assertEquals(5300L, paise())
+    // deleted by him: stays deleted
+    val m = store.commit(read(row(31, 600, "500000000031")), null)
+    val n = store.commit(read(row(31, 600, "500000000031")), null)
+    ledger.answers.delete(db.one("SELECT id FROM transactions WHERE amount_paise=600")!!.l("id")!!)
+    store.undo(m.importId)
+    store.undo(n.importId)
+    assertEquals(0, store.commit(read(row(31, 600, "500000000031")), null).added)
+    assertEquals(5300L, paise())
+  }
+
   @Test fun aStatementRefWithoutItsZeroIsTheSamePayment() {
     smsTx(4500, t0 + 60 * min, "051400000001", "Tea")
     val r = store.commit(read(row(1, 4500, "51400000001"), row(2, 300, "051400000002"), row(3, 300, "51400000002")), null)

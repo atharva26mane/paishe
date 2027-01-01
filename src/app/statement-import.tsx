@@ -129,7 +129,7 @@ export default function StatementImportScreen() {
             const r = await PaisheStatement.undo(i.id);
             setDone(null);
             past.reload();
-            Alert.alert('Import undone', `Removed ${r.removed} payments${r.kept ? `, kept ${r.kept} you edited` : ''}.`);
+            Alert.alert('Import undone', `Removed ${r.removed} payments${r.kept ? `, kept ${r.kept} that you edited or that came from somewhere else too` : ''}.`);
           },
         },
       ],
@@ -251,7 +251,7 @@ export default function StatementImportScreen() {
             {i.already_count} already in Paishe{i.filled_count ? ` · ${i.filled_count} filled in` : ''}
           </T>
           {i.status === 'UNDONE' ? (
-            <T sub size={13}>Undone{i.kept_count ? ` (kept ${i.kept_count} you edited)` : ''}</T>
+            <T sub size={13}>Undone{i.kept_count ? ` (kept ${i.kept_count})` : ''}</T>
           ) : (
             <Btn title="Undo this import" small danger style={{ marginTop: 8, alignSelf: 'flex-start' }} onPress={() => undo(i)} />
           )}
