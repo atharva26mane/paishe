@@ -10,7 +10,7 @@ CAT|Food|450
 CAT|Travel|600
 TX|T105|Travel
 TIP|Food delivery is 43% of your spending.
-OWED|Vedant|300
+OWED|Ravi|300
 END`;
 
 describe('parseReply', () => {
@@ -25,7 +25,7 @@ describe('parseReply', () => {
     ]);
     expect(r.tx).toEqual([{ id: 105, label: 'Travel', line: 'TX|T105|Travel' }]);
     expect(r.tips).toEqual(['Food delivery is 43% of your spending.']);
-    expect(r.owed).toEqual([{ friend: 'Vedant', amount: 30000 }]);
+    expect(r.owed).toEqual([{ friend: 'Ravi', amount: 30000 }]);
     expect(r.unreadable).toEqual([]);
   });
 
@@ -81,7 +81,7 @@ describe('parseReply', () => {
   });
 
   it('reads IOWE lines', () => {
-    expect(parseReply('PAISHE-REPORT v1\nIOWE|DJ|150\nEND').iowe).toEqual([{ friend: 'DJ', amount: 15000 }]);
+    expect(parseReply('PAISHE-REPORT v1\nIOWE|Asha|150\nEND').iowe).toEqual([{ friend: 'Asha', amount: 15000 }]);
   });
 
   it('stops at END', () => {
@@ -126,15 +126,15 @@ describe('buildCopyText', () => {
           category_name: null,
           need_want: null,
           note: null,
-          splits: [{ friend: 'Vedant', amount_paise: 30000 }],
+          splits: [{ friend: 'Ravi', amount_paise: 30000 }],
         },
       ],
-      theyOwe: [{ friend: 'Vedant', due: 30000 }],
+      theyOwe: [{ friend: 'Ravi', due: 30000 }],
       iOwe: [],
     });
     expect(t).toContain('T104 | 2026-12-20 13:12 | DEBIT | 450 | Swiggy | Food | Want | - | lunch with team');
-    expect(t).toContain('T105 | 2026-12-20 18:40 | DEBIT | 600 | Uber | (none) | - | Vedant owes 300 | -');
-    expect(t).toContain('Vedant | 300');
+    expect(t).toContain('T105 | 2026-12-20 18:40 | DEBIT | 600 | Uber | (none) | - | Ravi owes 300 | -');
+    expect(t).toContain('Ravi | 300');
     expect(t).toContain('PAISHE-REPORT v1');
     expect(t.trim().split('\n').some((l) => l === 'END')).toBe(true);
   });

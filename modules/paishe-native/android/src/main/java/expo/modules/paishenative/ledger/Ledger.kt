@@ -459,7 +459,7 @@ class Ledger(
 
   private fun accountsAgree(known: Set<String>, account: String?): Boolean {
     if (account == null || known.isEmpty()) return true
-    // banks mask differently: "XX497" and "X6337" style, so compare the digits both show
+    // banks mask differently: "XX222" and "X1111" style, so compare the digits both show
     return known.any { val n = minOf(it.length, account.length); it.takeLast(n) == account.takeLast(n) }
   }
 

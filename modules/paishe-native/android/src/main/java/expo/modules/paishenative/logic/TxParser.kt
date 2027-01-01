@@ -235,7 +235,7 @@ object TxParser {
 
   // ---------- direction ----------
 
-  // "Acct XX497 debited", "A/cX6337 credited", "A/C XXXXX6337 has a credit by". Never "Debit Card" / "Credit Card".
+  // "Acct XX222 debited", "A/cX1111 credited", "A/C XXXXX1111 has a credit by". Never "Debit Card" / "Credit Card".
   private val ACCOUNT_THEN_VERB = rx(
     "(?:\\ba/c|\\bac\\b|\\bacct\\b|\\baccount\\b|\\bcard\\b)(?:\\s*(?:no\\.?|number))?\\s*[:.]?\\s*[x*.\\-]*\\s*\\d{2,}[^.;]{0,25}?\\b(debited|credited|(?:debit|credit)(?!\\s*(?:card|limit)))\\b",
   )
@@ -497,7 +497,7 @@ object TxParser {
   }
 
   private fun detectType(core: String, failed: Boolean): TxType? {
-    // 1) Verb attached right after my account: "Acct XX497 debited", "A/c X6337 credited by"
+    // 1) Verb attached right after my account: "Acct XX222 debited", "A/c X1111 credited by"
     val candidates = mutableListOf<Pair<Int, TxType>>()
     ACCOUNT_THEN_VERB.findAll(core).firstOrNull { !isNotPast(core, it.groups[1]!!.range, failed) }?.let { m ->
       candidates.add(m.range.first to if (m.groupValues[1].startsWith("debit", ignoreCase = true)) TxType.DEBIT else TxType.CREDIT)

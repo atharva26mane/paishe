@@ -42,11 +42,11 @@ sleep 2
 
 send() { adb emu sms send "$1" "$2"; }
 
-send 5556 "Dear UPI user A/C X6337 debited by 45.00 on date 21Dec26 trf to HungerBox Refno 051484319274 If not u? call-1800111109 for other services-18001234-SBI."
+send 5556 "Dear UPI user A/C X1111 debited by 45.00 on date 21Dec26 trf to SnackBox Refno 000111222274 If not u? call-1800111109 for other services-18001234-SBI."
 sleep 6
 shot 01-sbi-debit-popup-over-home
 
-send 5557 "ICICI Bank Acct XX497 debited for Rs 500.00 on 20-Dec-26; XXXX XXXX credited. UPI:493299602039. Call 18002662 for dispute. SMS BLOCK 497 to 9215676766."
+send 5557 "ICICI Bank Acct XX222 debited for Rs 500.00 on 20-Dec-26; XXXX XXXX credited. UPI:999000111039. Call 18002662 for dispute. SMS BLOCK 222 to 9215676766."
 sleep 6
 shot 02-second-payment-queued
 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb pull /sdcard/ui.xml "$OUT/ui-popup.xml" >/dev/null 2>&1 || true
@@ -78,7 +78,7 @@ cat "$OUT/logcat.txt"
 grep -q "Saved as new payment" "$OUT/logcat.txt" || { echo "E2E FAIL: no payment saved from real SMS"; exit 1; }
 if grep -q "tapped 'Save'" "$OUT/run.txt" 2>/dev/null; then :; fi
 grep -q "saved #1 as DONE" "$OUT/logcat.txt" && echo "popup Save worked: #1 is DONE" || echo "WARN: popup save not confirmed in log"
-grep -qi "paid to HungerBox" "$OUT/ui-popup.xml" && echo "popup text found in UI dump" || echo "note: popup text not in UI dump (overlay windows may not be dumped)"
+grep -qi "paid to SnackBox" "$OUT/ui-popup.xml" && echo "popup text found in UI dump" || echo "note: popup text not in UI dump (overlay windows may not be dumped)"
 adb shell dumpsys window windows | grep -qE "Window\{[0-9a-f]+ u0 Paishe\}" || { echo "E2E FAIL: no Paishe overlay window on screen"; exit 1; }
 # Screenshot of the popup in the log, so it can be checked without downloading artifacts.
 echo "----BEGIN 02 PNG BASE64----"
@@ -96,7 +96,7 @@ if ! echo "$CHANGED" | grep -q "com.android.shell"; then
 else
   sleep 17   # the listener reads the watched apps again every 15 s
   adb logcat -c
-  send 5556 "Dear UPI user A/C X6337 debited by 61.00 on date 21Dec26 trf to JuiceBar Refno 051484319961 If not u? call-1800111109 for other services-18001234-SBI."
+  send 5556 "Dear UPI user A/C X1111 debited by 61.00 on date 21Dec26 trf to JuiceBar Refno 000111222961 If not u? call-1800111109 for other services-18001234-SBI."
   sleep 6
   tap "Need" || { echo "E2E FAIL: no popup for the SMS"; exit 1; }
   # posted by the "shell" package, which was just added to the watched apps
@@ -121,7 +121,7 @@ else
   echo "two alerts, one payment: asked inside the popup, joined, saved"
 
   # The "Answer" button brings the popup back (reported only: the shade looks different on every phone)
-  send 5556 "Dear UPI user A/C X6337 debited by 62.00 on date 21Dec26 trf to JuiceBar Refno 051484319962 If not u? call-1800111109 for other services-18001234-SBI."
+  send 5556 "Dear UPI user A/C X1111 debited by 62.00 on date 21Dec26 trf to JuiceBar Refno 000111222962 If not u? call-1800111109 for other services-18001234-SBI."
   sleep 6
   tap "Later" || true
   adb shell cmd statusbar expand-notifications; sleep 2

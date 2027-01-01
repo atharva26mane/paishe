@@ -6,7 +6,7 @@ describe('guessAmount', () => {
     expect(guessAmount('INR 1,250.50 adjusted')).toBe('1250.5');
   });
   it('finds SBI style amounts without currency', () => {
-    expect(guessAmount('A/C X6337 adjusted by 45.00 on date 21Dec26')).toBe('45');
+    expect(guessAmount('A/C X1111 adjusted by 45.00 on date 21Dec26')).toBe('45');
   });
   it('gives empty when unsure', () => {
     expect(guessAmount('hello')).toBe('');

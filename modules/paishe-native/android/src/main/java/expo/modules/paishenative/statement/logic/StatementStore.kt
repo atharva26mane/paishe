@@ -62,7 +62,7 @@ class StatementStore(
     const val SOURCE = "STATEMENT"
     fun appName(app: StatementApp) = if (app == StatementApp.PHONEPE) "PhonePe" else "Google Pay"
 
-    /** "State Bank of India 6337" -> "SBI". Google Pay writes the bank's full name; Paishe's other screens use short names. */
+    /** "State Bank of India 1111" -> "SBI". Google Pay writes the bank's full name; Paishe's other screens use short names. */
     private val BANK_NAMES = listOf(
       "state bank of india" to "SBI", "sbi" to "SBI", "icici" to "ICICI", "hdfc" to "HDFC", "axis" to "Axis",
       "kotak" to "Kotak", "punjab national" to "PNB", "bank of baroda" to "Bank of Baroda", "canara" to "Canara",

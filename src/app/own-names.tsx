@@ -16,7 +16,7 @@ export default function OwnNames() {
   return (
     <Screen>
       <T sub size={14} style={{ marginBottom: 8 }}>
-        Your name the way banks write it (for example &quot;ATHARVA M MANE&quot;). When you send money to one of these
+        Your name the way banks write it (for example &quot;TEST K USER&quot;). When you send money to one of these
         names, the popup suggests &quot;Self transfer / Card bill&quot;, which is left out of Spent and Earned.
       </T>
       <Row style={{ gap: 8 }}>

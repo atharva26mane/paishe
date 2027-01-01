@@ -333,7 +333,7 @@ class EdgeCaseTest {
     w.sms("456789 is your OTP for a UPI payment of Rs 500. Do not share it -SBI", NOON)
     w.sms("Get up to Rs 500 cashback on your next payment. Offer ends soon!", NOON + SEC, from = "VK-FAKEAD")
     w.sms("FAKE PERSON has requested money of Rs 500 from you via UPI", NOON + 2 * SEC)
-    w.sms("ICICI Bank Acct XX497 will be debited for Rs 500.00 on 25-Jan-27", NOON + 3 * SEC, from = "AD-ICICIB")
+    w.sms("ICICI Bank Acct XX222 will be debited for Rs 500.00 on 25-Jan-27", NOON + 3 * SEC, from = "AD-ICICIB")
     w.sms("Rs 2500 credited to your account from FAKEWIN", NOON + 4 * SEC, from = "JD-WINBIG")
     assertEquals(0L, w.total("DEBIT"))
     assertEquals(0L, w.total("CREDIT"))

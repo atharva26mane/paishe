@@ -99,7 +99,7 @@ class HistoryStoreTest {
     assertEquals(txs, count("SELECT COUNT(*) FROM transactions"))
     assertEquals(unrec, count("SELECT COUNT(*) FROM unrecognized"))
     // and a third time, with new messages added to the inbox: only the new one comes in
-    inbox.msgs.add(SmsMsg(99_999, "VM-SBIUPI", "Dear UPI user A/C X6337 debited by 77.00 on date 21Dec26 trf to NEWSHOP Refno 777777777777 If not u? call-1800111109 for other services-18001234-SBI.", 1_790_000_000_000L))
+    inbox.msgs.add(SmsMsg(99_999, "VM-SBIUPI", "Dear UPI user A/C X1111 debited by 77.00 on date 21Dec26 trf to NEWSHOP Refno 777777777777 If not u? call-1800111109 for other services-18001234-SBI.", 1_790_000_000_000L))
     val id3 = scan()
     assertEquals(1, store.preview(id3).newCount)
     store.commit(id3, null)
@@ -188,7 +188,7 @@ class HistoryStoreTest {
       mine,
     )
     // a GPay alert for another payment, same amount within 3 minutes (different source)
-    val m2 = inbox.msgs.first { it.body.contains("ICICI Bank Acct XX497 debited") }
+    val m2 = inbox.msgs.first { it.body.contains("ICICI Bank Acct XX222 debited") }
     val amt2 = Regex("Rs ([\\d.]+)").find(m2.body)!!.groupValues[1]
     val paise2 = Math.round(amt2.toDouble() * 100)
     live(TxType.DEBIT, paise2, "From GPay", null, "Paid", Sources.NOTIFICATION, "com.google.android.apps.nbu.paisa.user", m2.date + 60_000)
@@ -409,13 +409,13 @@ class HistoryStoreTest {
     val old = JdbcSqlDb.fresh(1)
     old.exec(
       "INSERT INTO transactions(type,amount_paise,merchant,raw_text,source,sender,occurred_at,created_at,updated_at,category_id,need_want,status) " +
-        "VALUES('DEBIT',4500,'HungerBox','x','SMS','VM-SBIUPI',5,5,5,1,'NEED','DONE')",
+        "VALUES('DEBIT',4500,'SnackBox','x','SMS','VM-SBIUPI',5,5,5,1,'NEED','DONE')",
     )
     old.exec("INSERT INTO transactions(type,amount_paise,raw_text,source,occurred_at,created_at,updated_at,status) VALUES('CREDIT',100,'y','MANUAL',6,6,6,'PENDING')")
     old.exec("INSERT INTO unrecognized(raw_text,sender,source,received_at) VALUES('INR 5 something','VM-SBIUPI','SMS',7)")
     Schema.migrate(old, 1, 2)
     val a = old.one("SELECT * FROM transactions WHERE id=1")!!
-    assertEquals("HungerBox", a.s("merchant"))
+    assertEquals("SnackBox", a.s("merchant"))
     assertEquals("NEED", a.s("need_want"))
     assertEquals("DONE", a.s("status"))
     assertEquals("SBI", a.s("bank"))
