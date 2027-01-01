@@ -635,19 +635,23 @@ object TxParser {
     return null
   }
 
-  /** A bank reference only. Phone numbers in UPI IDs, mandate / order refs and app transaction ids are never returned. */
-  /** The bank ref number and the account in a message, for one he classifies by hand. */
-  fun refIn(text: String): String? = findRef(normalize(text))
+  /**
+   * The bank ref number in a message whose kind he told Paishe himself (one message, or a whole format).
+   * Nothing else in it was understood, so with two different refs it is null: never a guess.
+   */
+  fun refIn(text: String): String? = findRefs(normalize(text)).distinctBy { Refs.key(it) }.singleOrNull()
 
+  /** My account in such a message. */
   fun accountIn(text: String): String? = findAccount(normalize(text), false)
 
-  private fun findRef(norm: String): String? {
+  private fun findRef(norm: String): String? = findRefs(norm).firstOrNull()
+
+  /** Bank references only, the surest first. Phone numbers in UPI IDs, mandate / order refs and app transaction ids are never returned. */
+  private fun findRefs(norm: String): Sequence<String> {
     val t = ANY_VPA.replace(norm, " @ ")
-    for (rx in REF_PATTERNS) for (m in rx.findAll(t)) {
-      if (OTHER_REF.containsMatchIn(t.substring(maxOf(0, m.range.first - 30), m.range.first))) continue
-      return m.groupValues[1].uppercase()
-    }
-    return null
+    return REF_PATTERNS.asSequence().flatMap { it.findAll(t) }
+      .filter { m -> !OTHER_REF.containsMatchIn(t.substring(maxOf(0, m.range.first - 30), m.range.first)) }
+      .map { it.groupValues[1].uppercase() }
   }
 
   private fun findAppTxnId(norm: String, ref: String?): String? {

@@ -99,6 +99,36 @@ class LedgerReviewTest {
     assertEquals(listOf(0L, 50000L), listOf(w.total(), w.total("REFUND")))
   }
 
+  @Test fun `M18 later messages of a format he taught keep their ref`() {
+    fun text(amount: String, ref: String) = "XYZ Wallet XX88: INR $amount at FAKE CAFE UPI Ref $ref"
+    val w = World()
+    assertEquals(Kind.UNRECOGNIZED, w.sms(text("45.00", r1), from = "VM-XYZBNK").kind)
+    val key = w.db.one("SELECT format_key FROM unrecognized")!!.s("format_key")!!
+    assertEquals(1, HistoryStore(w.db).fixFormat(key, "TX", TxType.DEBIT, 1))
+    // a day later, so nothing but the ref can tie the two together
+    val sms = w.sms(text("99.00", r2), NOON + 30 * HOUR, from = "VM-XYZBNK")
+    assertEquals(Kind.NEW, sms.kind)
+    assertEquals(r2, w.tx(sms.txId!!).s("upi_ref"))
+    assertEquals(Kind.JOINED, w.notif("Paid ₹99 to Fake Cafe. UPI Ref No $r2", NOON + 30 * HOUR + MIN).kind)
+    assertEquals(4500L + 9900, w.total())
+    // and through a scan of old messages
+    val store = HistoryStore(w.db)
+    val id = store.startImport(1)
+    store.processBatch(id, listOf(SmsMsg(1, "VM-XYZBNK", text("12.00", "700000000003"), NOON - 90 * HOUR)))
+    assertEquals("700000000003", w.db.one("SELECT upi_ref FROM import_staging")!!.s("upi_ref"))
+  }
+
+  @Test fun `M18 a ref that is not certain is left out`() {
+    val store = HistoryStore(World().db)
+    fun ref(t: String) = store.txFromFormat(t, "VM-XYZBNK", Sources.SMS, NOON, HistoryStore.FormatRule("TX", TxType.DEBIT, 0))!!.upiRef
+    assertEquals(null, ref("INR 45.00 at FAKE CAFE"))
+    assertEquals(null, ref("INR 45.00 at FAKE CAFE call 9000000000"))
+    assertEquals(null, ref("INR 45.00 to 9000000000@fakebank"))
+    assertEquals(null, ref("INR 45.00 at FAKE CAFE order ref 700000000001"))
+    assertEquals("two different refs: which one is this payment's?", null, ref("INR 45.00 at FAKE CAFE Ref $r1 UPI Ref $r2"))
+    assertEquals(r1, ref("INR 45.00 at FAKE CAFE Ref $r1. UPI Ref No $r1"))
+  }
+
   // ------------------------------------------------------------ what is counted
 
   @Test fun `payments from two accounts and one app alert are two payments`() {
