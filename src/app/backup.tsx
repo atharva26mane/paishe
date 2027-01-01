@@ -4,10 +4,18 @@ import { Alert, ToastAndroid } from 'react-native';
 
 import { Btn, Card, Screen, Section, T } from '../components/ui';
 import { assertComplete, Backup, BackupSummary, backupFileName, buildBackup, readBackup, restoreBackup } from '../lib/backup';
+import { getSetting } from '../lib/db';
 import { dayLabel, time12 } from '../lib/dates';
 import { saveTextFile } from '../lib/files';
 import PaisheNative from '../lib/native';
 import { useTheme } from '../lib/theme';
+
+/** A backup can switch the fingerprint lock on: hide the recent-apps picture from now on, not from the next start. */
+function followLock() {
+  getSetting('lock_enabled')
+    .then((v) => PaisheNative.hideInRecents(v === '1'))
+    .catch(() => {});
+}
 
 export default function BackupScreen() {
   const { c } = useTheme();
@@ -69,6 +77,7 @@ export default function BackupScreen() {
                 setBusy(true);
                 try {
                   await restoreBackup(pending.backup);
+                  followLock();
                   setRestoredAt(PaisheNative.lastRestoreAt());
                   say(`Restored ${pending.summary.transactions} payments.`);
                   setPending(null);
@@ -94,6 +103,7 @@ export default function BackupScreen() {
           setBusy(true);
           try {
             await PaisheNative.undoRestore();
+            followLock();
             setRestoredAt(PaisheNative.lastRestoreAt());
             say('Your data from before the restore is back.');
           } catch (e) {

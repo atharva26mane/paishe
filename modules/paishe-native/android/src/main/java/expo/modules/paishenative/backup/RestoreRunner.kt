@@ -2,15 +2,13 @@ package expo.modules.paishenative.backup
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import android.util.Log
 import expo.modules.paishenative.core.AndroidSqlDb
 import expo.modules.paishenative.core.PaisheDb
 import expo.modules.paishenative.core.Pipeline
 import expo.modules.paishenative.history.Restore
 import expo.modules.paishenative.history.Schema
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 
@@ -45,6 +43,7 @@ object RestoreRunner {
     val file = copies(app).firstOrNull()?.second ?: throw IllegalStateException("There is no copy to go back to")
     val old = SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE)
     try {
+      check(old.version >= 1) { "The copy can't be read" }
       val from = AndroidSqlDb(old)
       // the app may have been updated since the copy was made
       if (old.version < Schema.VERSION) {
@@ -60,7 +59,25 @@ object RestoreRunner {
 
   private fun replace(app: Context, from: AndroidSqlDb) {
     val live = AndroidSqlDb(PaisheDb.get(app))
-    val now = System.currentTimeMillis()
+    // the newest copy is the one "Go back" opens, also if the phone's clock was set back
+    val now = maxOf(System.currentTimeMillis(), (copies(app).firstOrNull()?.first ?: 0L) + 1)
+    val saved = File(dir(app), "before-restore-$now.db")
+    try {
+      // One transaction around both: something saved (popup, app) between the copy and the restore would
+      // be in neither.
+      live.tx {
+        copyTo(app, live, saved)
+        Restore.replaceAll(from, live, now)
+      }
+    } catch (t: Throwable) {
+      // nothing was replaced, so there is nothing to go back from
+      saved.delete()
+      throw t
+    }
+    copies(app).drop(KEEP).forEach { it.second.delete() }
+  }
+
+  private fun copyTo(app: Context, live: AndroidSqlDb, saved: File) {
     val part = File(dir(app), "before-restore.part")
     part.delete()
     try {
@@ -69,21 +86,18 @@ object RestoreRunner {
         val to = AndroidSqlDb(copy)
         to.tx {
           Schema.migrate(to, 0, Schema.VERSION)
-          // one moment in time: nothing can be saved between two tables
-          live.tx { Restore.copyAll(live, to) }
+          Restore.copyAll(live, to)
         }
         copy.version = Schema.VERSION
       } finally {
         copy.close()
       }
       File(part.path + "-journal").delete()
-      check(part.renameTo(File(dir(app), "before-restore-$now.db"))) { "rename" }
+      check(part.renameTo(saved)) { "rename" }
     } catch (t: Throwable) {
       part.delete()
       throw IllegalStateException("Paishe could not make a safety copy first (is the phone's storage full?)", t)
     }
-    Restore.replaceAll(from, live, now)
-    copies(app).drop(KEEP).forEach { it.second.delete() }
   }
 
   private fun inLine(context: Context, block: (Context) -> Unit) {
@@ -93,6 +107,11 @@ object RestoreRunner {
     } catch (e: ExecutionException) {
       throw e.cause ?: e
     }
-    Pipeline.afterChange(app, "restore")
+    try {
+      Pipeline.afterChange(app, "restore")
+    } catch (t: Throwable) {
+      // the data is already replaced: a notification problem must not be told as "nothing was changed"
+      Log.e("PaisheRestore", "restored, but could not refresh", t)
+    }
   }
 }

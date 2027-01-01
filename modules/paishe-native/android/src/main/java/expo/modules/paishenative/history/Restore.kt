@@ -29,6 +29,10 @@ object Restore {
 
   /** Replaces everything in [to] with what is in [from]. All or nothing. */
   fun replaceAll(from: SqlDb, to: SqlDb, now: Long): Unit = to.tx {
+    // a source without a table would empty that table here, and nobody would notice
+    val missing = tables(to) - tables(from).toSet()
+    check(missing.isEmpty()) { "Parts of the copy are missing (${missing.joinToString()})." }
+    check((from.long("SELECT COUNT(*) FROM categories") ?: 0) > 0) { "The copy is empty." }
     val locked = to.one("SELECT value FROM settings WHERE key='lock_enabled'")?.s("value") == "1"
     copyAll(from, to)
     // what an unfinished scan had found is not in a backup, so that scan can't go on

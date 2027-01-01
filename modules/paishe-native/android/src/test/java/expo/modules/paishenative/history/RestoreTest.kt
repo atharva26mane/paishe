@@ -162,6 +162,19 @@ class RestoreTest {
     assertTrue(refused)
   }
 
+  @Test fun `a source with a table missing or nothing in it never replaces saved data`() {
+    val w = phone()
+    val before = everything(w.db)
+    val noAlerts = JdbcSqlDb.fresh().also { it.exec("DROP TABLE evidence") }
+    val empty = JdbcSqlDb.fresh().also { it.exec("DELETE FROM categories") }
+    for ((i, from) in listOf(noAlerts, empty, JdbcSqlDb()).withIndex()) {
+      var failed = false
+      try { Restore.replaceAll(from, w.db, NOON) } catch (_: IllegalStateException) { failed = true }
+      assertTrue("case $i", failed)
+      assertEquals("case $i", before, everything(w.db))
+    }
+  }
+
   @Test fun `numbers of payments that are gone are not used again`() {
     val w = phone()
     val b = backup(w.db)
