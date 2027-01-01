@@ -60,6 +60,11 @@ class StatementStore(
 
   companion object {
     const val SOURCE = "STATEMENT"
+    /**
+     * A row of statement_fills that is not a filled detail: this import also has the line kept as
+     * evidence [new_value], which another import brought in.
+     */
+    private const val ALSO_SEEN = "also_seen"
     fun appName(app: StatementApp) = if (app == StatementApp.PHONEPE) "PhonePe" else "Google Pay"
 
     /** "State Bank of India 1111" -> "SBI". Google Pay writes the bank's full name; Paishe's other screens use short names. */
@@ -133,6 +138,7 @@ class StatementStore(
           Kind.ASK -> { added++; toReview++; matches.add(RowMatch.Possible(row, out.candidates.first())) }
           else -> {
             already++
+            if (out.kind == Kind.REPEAT) out.evidenceId?.let { alsoSeen(importId, it) }
             val changed = db.long("SELECT COUNT(*) FROM joins WHERE id>?", joinsBefore)!! > 0
             if (changed) filled++
             matches.add(RowMatch.Same(row, out.txId ?: 0L, emptyMap()))
@@ -147,6 +153,46 @@ class StatementStore(
     }
   }
 
+  private fun alsoSeen(importId: Long, evidenceId: Long) {
+    db.exec(
+      "INSERT INTO statement_fills(import_id,tx_id,field,new_value) SELECT ?, COALESCE(tx_id,0), ?, id FROM evidence " +
+        "WHERE id=? AND COALESCE(stmt_import_id,-1)<>?",
+      importId, ALSO_SEEN, evidenceId, importId,
+    )
+  }
+
+  /**
+   * Before [importId] is undone: every line that another import also has goes to that import, with the
+   * payment it made. Returns how many payments stay because of it.
+   */
+  private fun handOver(importId: Long): Int {
+    db.exec("DELETE FROM statement_fills WHERE import_id=? AND field=?", importId, ALSO_SEEN)
+    val lines = db.query(
+      "SELECT e.id AS id, e.tx_id AS tx_id, MIN(f.import_id) AS heir FROM statement_fills f JOIN statement_imports i ON i.id=f.import_id " +
+        "JOIN evidence e ON e.id=CAST(f.new_value AS INTEGER) " +
+        "WHERE f.field=? AND i.status='IMPORTED' AND e.stmt_import_id=? GROUP BY e.id, e.tx_id",
+      ALSO_SEEN, importId,
+    )
+    var stay = 0
+    for (e in lines) {
+      val heir = e.l("heir")!!
+      db.exec("UPDATE evidence SET stmt_import_id=? WHERE id=?", heir, e.l("id"))
+      db.exec("DELETE FROM statement_fills WHERE import_id=? AND field=? AND new_value=?", heir, ALSO_SEEN, e.l("id").toString())
+      // the payment it is under now, and the one it was under before he joined that into another
+      val payments = db.query(
+        "SELECT c.old_value AS id FROM join_changes c JOIN joins j ON j.id=c.join_id WHERE c.tbl='evidence' AND c.col='tx_id' AND c.row_id=? AND j.undone_at IS NULL",
+        e.l("id"),
+      ).mapNotNull { it.l("id") } + listOfNotNull(e.l("tx_id"))
+      for (id in payments.distinct()) {
+        stay += db.update(
+          "UPDATE transactions SET stmt_import_id=? WHERE id=? AND stmt_import_id=? AND deleted_at IS NULL AND merged_into IS NULL", heir, id, importId,
+        )
+        db.exec("UPDATE transactions SET stmt_import_id=? WHERE id=? AND stmt_import_id=?", heir, id, importId)
+      }
+    }
+    return stay
+  }
+
   /**
    * Saves the import. Rows that might already be saved are added but not counted until he answers
    * in Needs review.
@@ -158,13 +204,14 @@ class StatementStore(
 
   /**
    * Removes the payments this import added and puts back details it filled in. Kept: payments edited
-   * by hand, payments something else also reported, and ones he deleted (so they don't come back).
+   * by hand, payments something else also reported (another statement with the very same line included), and ones he deleted (so they don't come back).
    */
   fun undo(importId: Long): StatementUndo = db.tx {
     val imp = db.one("SELECT status FROM statement_imports WHERE id=?", importId) ?: error("No such import")
     check(imp.s("status") == "IMPORTED") { "Only a finished import can be undone" }
     val ledger = Ledger(db, zone, clock)
     var restored = 0
+    var kept = handOver(importId)
     ledger.releaseImport("stmt_import_id", importId)
     // details an import made before version 4 filled in; only if nothing changed them since
     for (f in db.query("SELECT * FROM statement_fills WHERE import_id=? ORDER BY id DESC", importId)) {
@@ -185,7 +232,6 @@ class StatementStore(
       db.exec("DELETE FROM evidence WHERE id=?", e.l("id"))
     }
     var removed = 0
-    var kept = 0
     for (t in db.query("SELECT id, user_edited, deleted_at, merged_into FROM transactions WHERE stmt_import_id=?", importId)) {
       val id = t.l("id")!!
       if (t["deleted_at"] != null || t["merged_into"] != null) continue

@@ -125,3 +125,9 @@ Small choices made while building, so nothing is a surprise later.
 - **Statement files**: only files in Paishe's own statement folder are opened, whatever path a link gives; a share must be a `content://` link from another app. Copies left by a killed app are deleted at the next start. An Excel file may unpack to 50 MB at most.
 - **Setup** ticks notification access only while Android has the reader connected. Home warns if it is still off 15 seconds after the app started.
 - **Samples and tests** use invented accounts (1111, 222), refs and names only.
+
+## v0.9.1 (Jan 2)
+- **Whose account got the money**: after "sent / paid to X", an account called theirs (his, her, "X's", the receiver's) means money out. An account called mine means money in. One that is called neither goes to Unclear messages, unless the message says "you sent" or "from your account". The other person's account number is never kept as his.
+- **Refs are compared without the zeros they start with** (`Refs.key`), everywhere: alerts, questions, joins and undo, reversals, statements, and the upgrade of old data. They are stored and shown as written. Joining still needs the same amount and type, and accounts that don't disagree. Payments 0.9.0 already saved twice for this reason are not joined afterwards.
+- **A taught format keeps the bank ref** the message names. With two different refs in it none is kept, because nothing else in the message was understood.
+- **Overlapping statements**: a line another import already brought in is stored once, and the later import notes in `statement_fills` (field `also_seen`, new_value = the alert's id) that it has it too. Undo hands the line and its payment to such an import instead of removing them. No schema change; a list of who saw it, not a second alert, so nothing is counted or listed twice. Imports made before 0.9.1 have no such note: importing the file again adds it.

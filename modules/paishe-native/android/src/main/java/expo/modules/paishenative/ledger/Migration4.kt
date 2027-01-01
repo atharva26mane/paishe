@@ -6,6 +6,7 @@ import expo.modules.paishenative.history.long
 import expo.modules.paishenative.history.one
 import expo.modules.paishenative.history.s
 import expo.modules.paishenative.logic.ParsedTx
+import expo.modules.paishenative.logic.Refs
 import expo.modules.paishenative.logic.Sources
 import expo.modules.paishenative.logic.TxParser
 
@@ -108,15 +109,9 @@ object Migration4 {
   }
 
   private fun joinSameRef(db: SqlDb, ledger: Ledger) {
-    val groups = db.query(
-      "SELECT upi_ref, amount_paise, type FROM evidence WHERE upi_ref IS NOT NULL AND tx_id IS NOT NULL " +
-        "GROUP BY upi_ref, amount_paise, type HAVING COUNT(DISTINCT tx_id) > 1",
-    )
-    for (g in groups) {
-      val ids = db.query(
-        "SELECT DISTINCT tx_id FROM evidence WHERE upi_ref=? AND amount_paise=? AND type=? AND tx_id IS NOT NULL ORDER BY tx_id",
-        g.s("upi_ref"), g.l("amount_paise"), g.s("type"),
-      ).map { it.l("tx_id")!! }
+    val groups = db.query("SELECT upi_ref, amount_paise, type, tx_id FROM evidence WHERE upi_ref IS NOT NULL AND tx_id IS NOT NULL ORDER BY tx_id")
+      .groupBy({ Triple(Refs.key(it.s("upi_ref")), it.l("amount_paise"), it.s("type")) }, { it.l("tx_id")!! })
+    for (ids in groups.values.map { it.distinct() }.filter { it.size > 1 }) {
       var kept = ledger.current(ids[0])
       for (id in ids.drop(1)) {
         val other = ledger.current(id)

@@ -4,6 +4,7 @@ import expo.modules.paishenative.history.SqlDb
 import expo.modules.paishenative.history.l
 import expo.modules.paishenative.history.s
 import expo.modules.paishenative.logic.Formats
+import expo.modules.paishenative.logic.Refs
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -38,8 +39,8 @@ object AlertExport {
         out.append(r.s("type")).append(" ").append(r.l("amount_paise")!! / 100.0)
         out.append(", name ").append(label("name", r.s("name")))
         out.append(", account ").append(label("account", r.s("account_last4")))
-        out.append(", ref ").append(label("ref", r.s("upi_ref")))
-        if (r.s("app_txn_id") != null) out.append(", app id ").append(label("appid", r.s("app_txn_id")))
+        out.append(", ref ").append(label("ref", Refs.key(r.s("upi_ref"))))
+        if (r.s("app_txn_id") != null) out.append(", app id ").append(label("appid", Refs.key(r.s("app_txn_id"))))
       }
       out.append('\n')
       out.append("  decision: ").append(r.s("decision"))

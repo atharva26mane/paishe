@@ -37,6 +37,105 @@ class LedgerReviewTest {
   private fun World.same(a: Outcome, b: Outcome, keep: Outcome? = null) =
     ledger.decidePair(ledger.current(a.txId!!), ledger.current(b.txId!!), true, keep?.txId)
 
+  // ------------------------------------------------------------ refs
+
+  @Test fun `P2 an app alert that says credited to their account adds no income`() {
+    val w = World()
+    w.sms(sbi("45.00", "FAKE TEA", r1))
+    assertEquals(Kind.ASK, w.notif("₹45 sent to Fake Tea. Credited to their bank account XX2222", NOON + SEC).kind)
+    assertEquals(listOf(4500L, 0L), listOf(w.total(), w.total("CREDIT")))
+  }
+
+  @Test fun `d06 a ref with its leading zeros dropped is the same ref`() {
+    for ((a, b) in listOf("051400000001" to "51400000001", "51400000001" to "051400000001", "0051400000001" to "0000051400000001")) {
+      val w = World()
+      w.sms(sbi("45.00", "FAKE TEA", a))
+      val o = w.notif("Paid ₹45 to Fake Tea. UPI Ref No $b", NOON + 10 * MIN)
+      assertEquals("$a $b", Kind.JOINED, o.kind)
+      assertEquals(listOf(1L, 4500L), listOf(w.rows(), w.total()))
+      // he still sees each ref as it was written
+      assertEquals(listOf(a, b), w.db.query("SELECT upi_ref FROM evidence ORDER BY id").map { it.s("upi_ref") })
+    }
+  }
+
+  @Test fun `d06 the same ref still needs the same amount, type and account`() {
+    val w = World()
+    w.alert("VM-SBIUPI", NOON, ref = "051400000001", acct = "1111")
+    w.alert(GPAY, NOON + MIN, ref = "51400000001", paise = 50100)
+    w.alert(PHONEPE, NOON + 2 * MIN, ref = "51400000001", type = TxType.CREDIT)
+    w.alert(BANKAPP, NOON + 3 * MIN, ref = "51400000001", acct = "2222")
+    assertEquals(4L, w.rows())
+    assertEquals(0L, w.count("SELECT COUNT(*) FROM joins"))
+    // zeros anywhere else, and refs with letters, are different refs
+    val v = World()
+    for ((i, r) in listOf("510400000001", "51400000001", "514000000010", "FAKEH00355123456", "FAKEH0355123456").withIndex())
+      v.alert(listOf(GPAY, PHONEPE, BANKAPP, GMAIL, "VM-SBIUPI")[i], NOON + i * MIN, ref = r)
+    assertEquals(5L, v.rows())
+    assertEquals(0, v.openPairs().size)
+    assertEquals(250000L, v.total())
+  }
+
+  @Test fun `d06 a late ref without its zero settles an open question`() {
+    val w = World()
+    val a = w.alert("VM-SBIUPI", NOON, ref = "051400000001")
+    val b = w.alert(GPAY, NOON + MIN)
+    assertEquals(Kind.ASK, b.kind)
+    // the app alert is updated and now shows the number, without its zero
+    w.alert(GPAY, NOON + MIN, ref = "51400000001", text = "updated")
+    assertEquals(listOf(1L, 50000L), listOf(w.rows(), w.total()))
+    assertEquals(0, w.openPairs().size)
+    assertEquals(w.ledger.current(a.txId!!), w.ledger.current(b.txId!!))
+  }
+
+  @Test fun `d06 undoing a join takes along a later alert whose ref lost its zero`() {
+    val w = World()
+    val a = w.alert("VM-SBIUPI", NOON)
+    val b = w.alert(GPAY, NOON + MIN, ref = "051400000001")
+    val j = (w.same(a, b, a) as Decided.Joined).joinId
+    val late = w.alert(PHONEPE, NOON + 2 * MIN, ref = "51400000001")
+    assertEquals(Kind.JOINED, late.kind)
+    assertTrue(w.ledger.undoJoin(j))
+    assertEquals(b.txId, w.db.long("SELECT tx_id FROM evidence WHERE id=?", late.evidenceId))
+  }
+
+  @Test fun `d06 a payment and its reversal match without the zero too`() {
+    val w = World()
+    w.alert("VM-SBIUPI", NOON, ref = "051400000001")
+    w.alert("VM-SBIUPI", NOON + HOUR, ref = "51400000001", type = TxType.REFUND)
+    w.alert("VM-SBIUPI", NOON + 2 * HOUR, ref = "51400000002", type = TxType.REFUND)
+    assertEquals(listOf(0L, 50000L), listOf(w.total(), w.total("REFUND")))
+  }
+
+  @Test fun `M18 later messages of a format he taught keep their ref`() {
+    fun text(amount: String, ref: String) = "XYZ Wallet XX88: INR $amount at FAKE CAFE UPI Ref $ref"
+    val w = World()
+    assertEquals(Kind.UNRECOGNIZED, w.sms(text("45.00", r1), from = "VM-XYZBNK").kind)
+    val key = w.db.one("SELECT format_key FROM unrecognized")!!.s("format_key")!!
+    assertEquals(1, HistoryStore(w.db).fixFormat(key, "TX", TxType.DEBIT, 1))
+    // a day later, so nothing but the ref can tie the two together
+    val sms = w.sms(text("99.00", r2), NOON + 30 * HOUR, from = "VM-XYZBNK")
+    assertEquals(Kind.NEW, sms.kind)
+    assertEquals(r2, w.tx(sms.txId!!).s("upi_ref"))
+    assertEquals(Kind.JOINED, w.notif("Paid ₹99 to Fake Cafe. UPI Ref No $r2", NOON + 30 * HOUR + MIN).kind)
+    assertEquals(4500L + 9900, w.total())
+    // and through a scan of old messages
+    val store = HistoryStore(w.db)
+    val id = store.startImport(1)
+    store.processBatch(id, listOf(SmsMsg(1, "VM-XYZBNK", text("12.00", "700000000003"), NOON - 90 * HOUR)))
+    assertEquals("700000000003", w.db.one("SELECT upi_ref FROM import_staging")!!.s("upi_ref"))
+  }
+
+  @Test fun `M18 a ref that is not certain is left out`() {
+    val store = HistoryStore(World().db)
+    fun ref(t: String) = store.txFromFormat(t, "VM-XYZBNK", Sources.SMS, NOON, HistoryStore.FormatRule("TX", TxType.DEBIT, 0))!!.upiRef
+    assertEquals(null, ref("INR 45.00 at FAKE CAFE"))
+    assertEquals(null, ref("INR 45.00 at FAKE CAFE call 9000000000"))
+    assertEquals(null, ref("INR 45.00 to 9000000000@fakebank"))
+    assertEquals(null, ref("INR 45.00 at FAKE CAFE order ref 700000000001"))
+    assertEquals("two different refs: which one is this payment's?", null, ref("INR 45.00 at FAKE CAFE Ref $r1 UPI Ref $r2"))
+    assertEquals(r1, ref("INR 45.00 at FAKE CAFE Ref $r1. UPI Ref No $r1"))
+  }
+
   // ------------------------------------------------------------ what is counted
 
   @Test fun `payments from two accounts and one app alert are two payments`() {

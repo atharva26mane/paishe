@@ -1,5 +1,6 @@
 package expo.modules.paishenative.statement.logic
 
+import expo.modules.paishenative.logic.Refs
 import expo.modules.paishenative.logic.TxType
 
 /**
@@ -64,8 +65,8 @@ object StatementMatch {
     for (row in rows) {
       if (row.status == RowStatus.FAILED) continue
       val dir = if (row.type != TxType.DEBIT) "IN" else "OUT"
-      val id = row.utr?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }?.let { "U|$dir|$it|${row.amountPaise}" }
-        ?: row.txnId?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }?.let { "T|$dir|$it|${row.amountPaise}" }
+      val id = Refs.key(row.utr)?.let { "U|$dir|$it|${row.amountPaise}" }
+        ?: Refs.key(row.txnId)?.let { "T|$dir|$it|${row.amountPaise}" }
         ?: continue
       val first = seen[id]
       if (first != null) out[row.lineNo] = first else seen[id] = row.lineNo

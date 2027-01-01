@@ -436,10 +436,12 @@ class HistoryStore(val db: SqlDb, private val clock: () -> Long = { System.curre
   fun txFromFormat(text: String, sender: String?, source: String, time: Long, rule: FormatRule): ParsedTx? {
     val type = rule.type ?: return null
     val amount = Formats.amountAt(text, rule.amountIndex ?: return null) ?: return null
+    val ref = TxParser.refIn(text)
     return ParsedTx(
-      type = type, amountPaise = amount, merchantOrPerson = TxParser.merchantFor(text, type), accountLast4 = null, upiRef = null,
+      type = type, amountPaise = amount, merchantOrPerson = TxParser.merchantFor(text, type), accountLast4 = null, upiRef = ref,
       balanceAfterPaise = null, rawText = text, source = source, sender = sender, time = time,
       suggestedRole = if (type == TxType.REFUND) Roles.REFUND else null,
+      refKind = if (ref != null) "UTR" else null,
     )
   }
 
