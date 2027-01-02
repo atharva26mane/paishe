@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stable ids for the views built in code, so CI can find them in a uiautomator dump. -->
+    <item name="status_paishe" type="id" />
+    <item name="status_updater" type="id" />
+    <item name="notes_paishe" type="id" />
+    <item name="notes_updater" type="id" />
+    <item name="update_paishe" type="id" />
+    <item name="update_updater" type="id" />
+    <item name="progress_text" type="id" />
+    <item name="progress_bar" type="id" />
+    <item name="cancel_button" type="id" />
+    <item name="error_text" type="id" />
+    <item name="info_text" type="id" />
+    <item name="check_button" type="id" />
+    <item name="permission_text" type="id" />
+    <item name="permission_button" type="id" />
+</resources>

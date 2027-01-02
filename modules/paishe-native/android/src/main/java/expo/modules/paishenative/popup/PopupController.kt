@@ -13,6 +13,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
+import expo.modules.paishenative.core.Busy
 import expo.modules.paishenative.core.Repo
 import expo.modules.paishenative.core.TxRow
 
@@ -200,6 +201,7 @@ object PopupController {
     }
     try {
       w.addView(r, p)
+      Busy.setPopup(true) // no update is installed while he may be answering it
       Log.i(TAG, "popup shown for #${queue.firstOrNull()?.id}")
     } catch (t: Throwable) {
       Log.e(TAG, "addView failed", t)
@@ -335,6 +337,7 @@ object PopupController {
 
   private fun closeWindow() {
     handler.removeCallbacks(autoHide)
+    Busy.setPopup(false)
     val r = root
     root = null
     params = null

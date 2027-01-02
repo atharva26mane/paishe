@@ -1,0 +1,9 @@
+.gradle/
+build/
+app/build/
+logic-test-harness/.gradle/
+logic-test-harness/build/
+local.properties
+.kotlin/
+*.apk
+*.idsig
