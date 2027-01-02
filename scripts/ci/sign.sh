@@ -35,6 +35,8 @@ case "$1" in
     # Capabilities of the OLD key in the lineage: keep his data, no rollback to the old key.
     "$APKSIGNER" lineage --in "$tmp/first.lineage" --out "$2" \
       --signer "${OLD[@]}" --set-installed-data true --set-shared-uid true --set-permission true --set-rollback false --set-auth true
+    # apksigner writes --out only when a capability changed; these are already its defaults (rollback is off by default).
+    [ -f "$2" ] || cp "$tmp/first.lineage" "$2"
     rm -rf "$tmp"
     echo "Lineage:"
     "$APKSIGNER" lineage --in "$2" --print-certs -v | tee "$2.txt"
