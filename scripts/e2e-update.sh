@@ -116,7 +116,7 @@ install_v091_with_data() {
 if [ -f "$APKS/paishe-rotated-real.apk" ]; then KEY=real; else KEY=test; echo "NOTE: his key is not set up: key rotation tested with the test key"; fi
 echo "===== Part 1: key move ($KEY key) ====="
 install_v091_with_data 45 120 399
-R=$(adb install -r "$APKS/paishe-rotated-$KEY.apk" 2>&1 | tail -1)
+R=$(adb install -r "$APKS/paishe-rotated-$KEY.apk" 2>&1)
 echo "install new over 0.9.1: $R"
 if echo "$R" | grep -q Success; then ok "new Paishe ($KEY key) installed over 0.9.1"; else fail "new Paishe did not install over 0.9.1: $R"; fi
 [ "$(version_of $PKG)" = 1000 ] || fail "installed version is $(version_of $PKG), not 1000"
@@ -124,7 +124,7 @@ adb shell dumpsys package $PKG | grep -iE "signatures|pastSignatures|signingInfo
 open_paishe 15
 shot p1-after-update
 pull_db 45-after && python3 "$HERE/ci/dbsnap.py" compare "$OUT/data-45-before.json" "$OUT/data-45-after.json" || fail "data lost in the key move"
-R=$(adb install -r "$APKS/paishe-oldkey.apk" 2>&1 | tail -1)
+R=$(adb install -r "$APKS/paishe-oldkey.apk" 2>&1)
 echo "install old-key-only APK: $R"
 if echo "$R" | grep -qE "INSTALL_FAILED_UPDATE_INCOMPATIBLE|signatures do not match|INSTALL_PARSE_FAILED"; then
   ok "an APK signed only with the old key is refused after the update"
@@ -230,12 +230,24 @@ sleep 8
 adb shell "su 0 content call --uri content://com.paishe.app.updatestatus --method status" > "$OUT/status-root.txt" 2>&1
 cat "$OUT/status-root.txt"
 grep -q "busy=true" "$OUT/status-root.txt" && ok "Paishe reports busy while its popup is open" || fail "Paishe did not report busy during the popup"
-adb shell am start -a com.paishe.updater.action.CHECK_NOW -p $UPD >/dev/null
-sleep 5
-shot u-h-popup-and-updater
-if tapw update_paishe; then wait_error busy; else echo "WARN: the popup covers the Update button: busy refusal checked through the provider only"; fi
-[ "$(version_of $PKG)" = 1000 ] || fail "Paishe was changed while its popup was open"
+shot u-h-popup
 tap text:Later >/dev/null 2>&1 || true
+sleep 2
+adb shell "su 0 content call --uri content://com.paishe.app.updatestatus --method status" | grep -q "busy=false" && ok "not busy once the popup is closed" || fail "Paishe still reports busy after the popup closed"
+# He taps Update while Paishe is idle; a payment SMS comes in during the (slow) download and opens the popup.
+# The Updater asks Paishe again right before installing and must refuse.
+as_upd "touch $FEED/slow"
+open_updater; tapw update_paishe || fail "no Update button for Paishe 0.10.1"
+sleep 3
+adb emu sms send 5556 "Dear UPI user A/C X1111 debited by 89.00 on date 21Dec26 trf to Busytest2 Refno 000111222889 If not u? call-1800111109 for other services-18001234-SBI." >/dev/null
+sleep 30
+shot u-h-popup-during-download
+adb shell "su 0 content call --uri content://com.paishe.app.updatestatus --method status" | tee -a "$OUT/status-root.txt"
+tap text:Later >/dev/null 2>&1 || true
+sleep 2
+wait_error busy
+as_upd "rm -f $FEED/slow"
+[ "$(version_of $PKG)" = 1000 ] || fail "Paishe was changed while its popup was open"
 
 # i) the Updater updates itself
 open_updater; tapw update_updater || fail "no Update button for the Updater itself"
@@ -254,7 +266,7 @@ echo "release build online: status=$(read_ui id:status_paishe) error=$(error_cod
 
 adb logcat -d -s PaisheUpdater:* AndroidRuntime:E > "$OUT/logcat.txt" || true
 grep -q "FATAL EXCEPTION" "$OUT/logcat.txt" && fail "a crash in the log"
-for s in p1-after-update u-f-android-asks u-g-after p-whats-new u-h-popup-and-updater u-j-no-internet; do
+for s in p1-after-update u-f-android-asks u-g-after p-whats-new u-h-popup-during-download u-j-no-internet; do
   [ -f "$OUT/$s.png" ] || continue
   echo "----BEGIN $s PNG BASE64----"; base64 -w0 "$OUT/$s.png"; echo; echo "----END $s PNG BASE64----"
 done
