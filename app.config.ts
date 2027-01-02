@@ -49,6 +49,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     ['expo-build-properties', { android: { minSdkVersion: 26 } }],
     ['expo-local-authentication', { faceIDPermission: false }],
     './plugins/withReleaseSigning',
+    // No Google backup and no phone-to-phone transfer: his data stays only on his phone.
+    './plugins/withNoBackup',
   ],
   experiments: { typedRoutes: false },
 });

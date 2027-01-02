@@ -121,6 +121,8 @@ echo "install new over 0.9.1: $R"
 if echo "$R" | grep -q Success; then ok "new Paishe ($KEY key) installed over 0.9.1"; else fail "new Paishe did not install over 0.9.1: $R"; fi
 [ "$(version_of $PKG)" = 1000 ] || fail "installed version is $(version_of $PKG), not 1000"
 adb shell dumpsys package $PKG | grep -iE "signatures|pastSignatures|signingInfo" | head -5
+adb shell dumpsys package $PKG | grep -m3 -E "^ *(flags|pkgFlags)=" | tee "$OUT/flags.txt"
+if grep -q ALLOW_BACKUP "$OUT/flags.txt"; then fail "Android may still back up Paishe's data"; else ok "Google backup is off for Paishe"; fi
 open_paishe 15
 shot p1-after-update
 pull_db 45-after && python3 "$HERE/ci/dbsnap.py" compare "$OUT/data-45-before.json" "$OUT/data-45-after.json" || fail "data lost in the key move"

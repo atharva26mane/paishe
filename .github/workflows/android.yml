@@ -78,6 +78,11 @@ jobs:
             "$AAPT2" dump badging "$APK" | grep -E "^package:|^native-code:"
           done
           echo "OK: no INTERNET permission."
+          # His data stays on his phone: no Google backup, no phone-to-phone transfer by Android.
+          "$AAPT2" dump xmltree --file AndroidManifest.xml android/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk > manifest.txt
+          grep -E "allowBackup|dataExtractionRules|fullBackupContent" manifest.txt
+          grep -qE "allowBackup.*=(false|0x0)" manifest.txt || { echo "::error::Paishe allows Google backup"; exit 1; }
+          grep -q "dataExtractionRules" manifest.txt || { echo "::error::Paishe has no data extraction rules"; exit 1; }
           CODE=$(node -e "const [a,b,c]=require('./package.json').version.split('.').map(Number);console.log(a*10000+b*100+c)")
           "$AAPT2" dump badging android/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk | grep -q "versionCode='$CODE'" || { echo "::error::versionCode is not $CODE"; exit 1; }
           "$AAPT2" dump badging android/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk | grep "native-code:" | grep -q "x86" && { echo "::error::the arm64 APK contains x86 code"; exit 1; } || true
