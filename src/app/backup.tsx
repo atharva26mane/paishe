@@ -1,4 +1,5 @@
 import { File } from 'expo-file-system';
+import { useLocalSearchParams } from 'expo-router';
 import React, { useState } from 'react';
 import { Alert, ToastAndroid } from 'react-native';
 
@@ -19,6 +20,8 @@ function followLock() {
 
 export default function BackupScreen() {
   const { c } = useTheme();
+  // opened from Settings → Check for update ("Back up first")
+  const { from } = useLocalSearchParams<{ from?: string }>();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [failed, setFailed] = useState(false);
@@ -118,6 +121,13 @@ export default function BackupScreen() {
 
   return (
     <Screen>
+      {from === 'update' ? (
+        <Card style={{ backgroundColor: c.warnBg, borderColor: c.warnBg }}>
+          <T color={c.warnText} size={14}>
+            Before updating: tap Export backup and save the file. Then go back to Settings and tap Check for update again.
+          </T>
+        </Card>
+      ) : null}
       <Section title="Export" />
       <Card>
         <T size={14}>Saves everything (payments, original alerts, categories, money owed, reports, settings) as one file in a folder you pick. The file is not locked: anyone who has it can read it.</T>

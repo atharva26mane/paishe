@@ -1,11 +1,13 @@
 import { router, Stack, useRootNavigationState } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { KeyboardAvoidingView } from 'react-native';
 
 import { LockGate } from '../components/LockGate';
+import PaisheNative from '../lib/native';
 import { PaisheStatement } from '../lib/statement';
 import { Fonts, ThemeProvider, useTheme } from '../lib/theme';
+import { shouldShowWhatsNew } from '../lib/updates';
 
 /**
  * A notification opens its screen directly. Keep Home underneath it, so there is a back arrow and
@@ -30,9 +32,30 @@ function useSharedStatement() {
   }, [ready]);
 }
 
+/**
+ * First start after an update: "What's new" once (also checks permissions and SMS missed meanwhile).
+ * Not on a fresh install. The version that ran is stored at once, so it is shown only once.
+ */
+function useWhatsNewOnce() {
+  const ready = !!useRootNavigationState()?.key;
+  const checked = useRef(false);
+  useEffect(() => {
+    if (!ready || checked.current) return;
+    checked.current = true;
+    try {
+      const v = PaisheNative.appVersion();
+      const stored = PaisheNative.lastRunVersionCode();
+      const show = shouldShowWhatsNew({ stored, current: v.versionCode, firstInstallTime: v.firstInstallTime, lastUpdateTime: v.lastUpdateTime });
+      if (stored !== v.versionCode) PaisheNative.setLastRunVersionCode(v.versionCode);
+      if (show) router.push('/whats-new');
+    } catch {}
+  }, [ready]);
+}
+
 function AppStack() {
   const { c, dark } = useTheme();
   useSharedStatement();
+  useWhatsNewOnce();
   return (
     <>
       <StatusBar style={dark ? 'light' : 'dark'} />
@@ -69,6 +92,7 @@ function AppStack() {
           <Stack.Screen name="name-categories" options={{ title: 'Category once per name' }} />
           <Stack.Screen name="name-joins" options={{ title: 'Join names' }} />
           <Stack.Screen name="statement-import" options={{ title: 'Import statement' }} />
+          <Stack.Screen name="whats-new" options={{ title: "What's new" }} />
         </Stack>
       </KeyboardAvoidingView>
     </>

@@ -1,14 +1,15 @@
 import Constants from 'expo-constants';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { router } from 'expo-router';
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { Alert } from 'react-native';
 
 import { authenticate } from '../../components/LockGate';
-import { Card, Chip, Chips, ListRow, Screen, Section, T } from '../../components/ui';
+import { Btn, Card, Chip, Chips, ListRow, Screen, Section, T } from '../../components/ui';
 import { getSetting, setSetting } from '../../lib/db';
 import PaisheNative from '../../lib/native';
 import { ThemeMode, useTheme } from '../../lib/theme';
+import { busyMessage, UPDATE_HINT, versionLabel } from '../../lib/updates';
 import { useData } from '../../lib/useData';
 
 const REMINDER_OPTIONS: { label: string; value: string }[] = [
@@ -19,7 +20,15 @@ const REMINDER_OPTIONS: { label: string; value: string }[] = [
 ];
 
 export default function SettingsScreen() {
-  const { mode, setMode } = useTheme();
+  const { mode, setMode, c } = useTheme();
+  const [updateMsg, setUpdateMsg] = useState<{ text: string; problem: boolean } | null>(null);
+  const version = useMemo(() => {
+    try {
+      return versionLabel(PaisheNative.appVersion());
+    } catch {
+      return `Paishe ${Constants.expoConfig?.version ?? ''}`;
+    }
+  }, []);
   const { data, reload } = useData(async () => ({
     reminder: (await getSetting('reminder_minutes')) ?? '30',
     lock: (await getSetting('lock_enabled')) === '1',
@@ -39,6 +48,39 @@ export default function SettingsScreen() {
     await setSetting('lock_enabled', turnOn ? '1' : '0');
     await PaisheNative.hideInRecents(turnOn);
     reload();
+  }
+
+  /** Never in the middle of the popup, an SMS scan, a statement import or a restore. */
+  function busyNow(): boolean {
+    try {
+      const b = PaisheNative.updateBusy();
+      if (b.busy) {
+        setUpdateMsg({ text: busyMessage(b.reason), problem: true });
+        return true;
+      }
+    } catch {}
+    return false;
+  }
+
+  async function openUpdater() {
+    if (busyNow()) return; // it may have started while the question was open
+    try {
+      const r = await PaisheNative.openUpdater();
+      if (r === 'browser') setUpdateMsg({ text: "Paishe Updater isn't installed, so the release page was opened in the browser.", problem: false });
+      else if (r === 'none') setUpdateMsg({ text: 'Could not open Paishe Updater or a browser.', problem: true });
+    } catch (e) {
+      setUpdateMsg({ text: `Could not open Paishe Updater: ${String(e)}`, problem: true });
+    }
+  }
+
+  function checkForUpdate() {
+    setUpdateMsg(null);
+    if (busyNow()) return;
+    Alert.alert('Back up first?', 'A backup file keeps your data safe if something goes wrong while updating.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Continue without backup', onPress: openUpdater },
+      { text: 'Back up first', onPress: () => router.push({ pathname: '/backup', params: { from: 'update' } }) },
+    ]);
   }
 
   return (
@@ -107,6 +149,20 @@ export default function SettingsScreen() {
           onPress={toggleLock}
         />
         <ListRow title="Backup" subtitle="Export / import one file" onPress={() => router.push('/backup')} />
+      </Card>
+
+      <Section title="Updates" />
+      <Card>
+        <T semi>{version}</T>
+        <Btn title="Check for update" primary onPress={checkForUpdate} style={{ marginTop: 8 }} />
+        {updateMsg ? (
+          <T size={13} color={updateMsg.problem ? c.danger : c.text} style={{ marginTop: 6 }}>
+            {updateMsg.text}
+          </T>
+        ) : null}
+        <T sub size={12} style={{ marginTop: 6 }}>
+          {UPDATE_HINT}
+        </T>
       </Card>
 
       <Section title="Tools" />

@@ -13,12 +13,20 @@
   <!-- Ask to be left out of battery optimisation so detection isn't killed -->
   <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+  <!-- Lets apps signed with Paishe's own key (the Paishe Updater) ask whether Paishe is busy. Declared by
+       both apps, so the install order doesn't matter. -->
+  <permission
+    android:name="com.paishe.app.permission.UPDATE_STATUS"
+    android:protectionLevel="signature" />
+
   <!-- To list installed apps for the "watched apps" picker (no QUERY_ALL_PACKAGES needed) -->
   <queries>
     <intent>
       <action android:name="android.intent.action.MAIN" />
       <category android:name="android.intent.category.LAUNCHER" />
     </intent>
+    <!-- Settings → Check for update opens the Paishe Updater app -->
+    <package android:name="com.paishe.updater" />
   </queries>
 
   <application>
@@ -73,5 +81,12 @@
         <action android:name="android.service.notification.NotificationListenerService" />
       </intent-filter>
     </service>
+
+    <!-- Answers only "busy + reason" to the Paishe Updater (same signing key), never any data -->
+    <provider
+      android:name="expo.modules.paishenative.update.UpdateStatusProvider"
+      android:authorities="com.paishe.app.updatestatus"
+      android:exported="true"
+      android:permission="com.paishe.app.permission.UPDATE_STATUS" />
   </application>
 </manifest>

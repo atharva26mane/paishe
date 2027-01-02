@@ -34,3 +34,5 @@ printf %s "paishe" | gh secret set PAISHE_KEY_ALIAS -R "$REPO"
 echo
 echo "Done. Your key: $OUT/paishe-release.jks (alias: paishe)."
 echo "Back up that file + your password somewhere safe (e.g. Google Drive + a password manager)."
+echo "Fingerprint (public, fine to share):"
+keytool -list -v -keystore paishe-release.jks -storepass "$PASS" -alias paishe | grep "SHA256:"

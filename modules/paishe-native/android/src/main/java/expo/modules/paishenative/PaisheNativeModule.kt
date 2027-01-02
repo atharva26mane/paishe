@@ -16,6 +16,7 @@ import android.view.WindowManager
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.paishenative.core.AndroidSqlDb
+import expo.modules.paishenative.core.Busy
 import expo.modules.paishenative.core.answerFromJson
 import expo.modules.paishenative.ledger.AlertExport
 import expo.modules.paishenative.ledger.Alert
@@ -35,6 +36,7 @@ import expo.modules.paishenative.logic.Sources
 import expo.modules.paishenative.scan.LocalBackup
 import expo.modules.paishenative.scan.ScanRunner
 import expo.modules.paishenative.logic.TxType
+import expo.modules.paishenative.update.Updates
 import org.json.JSONObject
 
 class PaisheNativeModule : Module() {
@@ -252,17 +254,61 @@ class PaisheNativeModule : Module() {
     }
 
     AsyncFunction("scanImport") { importId: Double ->
-      val store = ScanRunner.store(context)
-      val path = LocalBackup.make(context, importId.toLong())
-      val r = store.commit(importId.toLong(), path)
-      Pipeline.afterChange(context, "import")
-      mapOf("imported" to r.imported.toDouble(), "already" to r.already.toDouble(), "unrecognized" to r.unrecognized.toDouble(), "backupPath" to path)
+      Busy.during(Busy.SCAN) {
+        val store = ScanRunner.store(context)
+        val path = LocalBackup.make(context, importId.toLong())
+        val r = store.commit(importId.toLong(), path)
+        Pipeline.afterChange(context, "import")
+        mapOf("imported" to r.imported.toDouble(), "already" to r.already.toDouble(), "unrecognized" to r.unrecognized.toDouble(), "backupPath" to path)
+      }
     }
 
     AsyncFunction("scanUndo") { importId: Double ->
-      val r = ScanRunner.store(context).undo(importId.toLong())
-      Pipeline.afterChange(context, "import")
-      mapOf("removed" to r.removed.toDouble(), "kept" to r.kept.toDouble(), "unrecognizedRemoved" to r.unrecognizedRemoved.toDouble())
+      Busy.during(Busy.SCAN) {
+        val r = ScanRunner.store(context).undo(importId.toLong())
+        Pipeline.afterChange(context, "import")
+        mapOf("removed" to r.removed.toDouble(), "kept" to r.kept.toDouble(), "unrecognizedRemoved" to r.unrecognizedRemoved.toDouble())
+      }
+    }
+
+    // ---------------- updates (Paishe itself never goes online: the Paishe Updater app does) ----------------
+
+    /** Is Paishe in the middle of the popup, an SMS scan, a statement import or a restore? */
+    Function("updateBusy") {
+      val s = Busy.status()
+      mapOf("busy" to s.busy, "reason" to s.reason)
+    }
+
+    Function("appVersion") { Updates.appVersion(context) }
+
+    Function("isUpdaterInstalled") { Updates.isUpdaterInstalled(context) }
+
+    /** "updater", "browser" (Updater not installed: the release page) or "none". */
+    AsyncFunction("openUpdater") { Updates.openUpdater(context, appContext.currentActivity) }
+
+    Function("lastRunVersionCode") { Updates.lastRunVersionCode(context)?.toDouble() }
+
+    Function("setLastRunVersionCode") { code: Double ->
+      Updates.setLastRunVersionCode(context, code.toLong())
+      true
+    }
+
+    /**
+     * After an update: bank SMS that came while Paishe was being replaced, through the normal scan and
+     * import (Imported, no popups, Undo in Scan old messages). [since] is kept within the last 30 days.
+     */
+    AsyncFunction("catchUpScan") { since: Double ->
+      val now = System.currentTimeMillis()
+      val from = since.toLong().coerceIn(now - 30L * 24 * 3600_000, now)
+      val r = ScanRunner.catchUp(context, from)
+      if (r != null && r.added + r.unclear > 0) Pipeline.afterChange(context, "import")
+      mapOf(
+        "status" to (r?.status ?: "noPermission"),
+        "added" to (r?.added ?: 0).toDouble(),
+        "already" to (r?.already ?: 0).toDouble(),
+        "unclear" to (r?.unclear ?: 0).toDouble(),
+        "checked" to (r?.checked ?: 0L).toDouble(),
+      )
     }
 
     // ---------------- names: category once per name, joins ----------------

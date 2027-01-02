@@ -5,6 +5,7 @@ import android.net.Uri
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.paishenative.core.AndroidSqlDb
+import expo.modules.paishenative.core.Busy
 import expo.modules.paishenative.core.Pipeline
 import expo.modules.paishenative.core.PaisheDb
 import expo.modules.paishenative.scan.LocalBackup
@@ -92,27 +93,16 @@ class PaisheStatementModule : Module() {
      * Makes the local backup first. Never shows popups, notifications or reminders.
      */
     AsyncFunction("importNow") {
-      val read = StatementSession.read ?: throw IllegalStateException("Open a statement first")
-      val backup = LocalBackup.make(context, 0)
-      val r = store().commit(read, backup)
-      StatementSession.clear()
-      StatementFiles.clear(context)
-      Pipeline.afterChange(context, "import")
-      mapOf(
-        "importId" to r.importId.toDouble(),
-        "added" to r.added,
-        "filled" to r.filled,
-        "already" to r.already,
-        "toReview" to r.toReview,
-        "backupPath" to backup,
-      )
+      Busy.during(Busy.IMPORT) { importNow() }
     }
 
     /** Removes what that import added (keeps payments edited by hand) and puts back details it filled in. */
     AsyncFunction("undo") { importId: Double ->
-      val r = store().undo(importId.toLong())
-      Pipeline.afterChange(context, "import")
-      mapOf("removed" to r.removed, "kept" to r.kept, "restored" to r.restored)
+      Busy.during(Busy.IMPORT) {
+        val r = store().undo(importId.toLong())
+        Pipeline.afterChange(context, "import")
+        mapOf("removed" to r.removed, "kept" to r.kept, "restored" to r.restored)
+      }
     }
 
     /** Deletes the copied files and forgets what was read. */
@@ -121,6 +111,23 @@ class PaisheStatementModule : Module() {
       StatementFiles.clear(context)
       true
     }
+  }
+
+  private fun importNow(): Map<String, Any?> {
+    val read = StatementSession.read ?: throw IllegalStateException("Open a statement first")
+    val backup = LocalBackup.make(context, 0)
+    val r = store().commit(read, backup)
+    StatementSession.clear()
+    StatementFiles.clear(context)
+    Pipeline.afterChange(context, "import")
+    return mapOf(
+      "importId" to r.importId.toDouble(),
+      "added" to r.added,
+      "filled" to r.filled,
+      "already" to r.already,
+      "toReview" to r.toReview,
+      "backupPath" to backup,
+    )
   }
 }
 

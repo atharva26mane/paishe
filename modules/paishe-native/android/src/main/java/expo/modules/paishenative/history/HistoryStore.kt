@@ -171,6 +171,51 @@ class HistoryStore(val db: SqlDb, private val clock: () -> Long = { System.curre
     db.exec("UPDATE imports SET status='READY', finished_at=? WHERE id=? AND status='SCANNING'", clock(), importId)
   }
 
+  // ------------------------------------------------------------ after an app update
+
+  /**
+   * SMS that came in while the app was being updated (the live receiver wasn't there for them): the
+   * normal scan and import, but starting at [since] instead of the inbox's first message. The usual
+   * rules keep out what Paishe already has (same SMS seen, the live receiver's copy, same ref).
+   * Saved as Imported (no popups), listed in Past imports with Undo. Nothing new = nothing saved and
+   * nothing listed. Never runs beside another scan: one that is open is left alone ([CatchUp.SCAN_OPEN]).
+   */
+  fun catchUp(since: Long, source: SmsSource): CatchUp {
+    val id = db.tx {
+      if (activeImport() != null) null
+      else db.insert(
+        "INSERT INTO imports(status, started_at, total_estimate, cursor_date, cursor_id) VALUES('SCANNING', ?, 0, ?, -1)",
+        clock(), since,
+      )
+    } ?: return CatchUp(CatchUp.SCAN_OPEN)
+    try {
+      // false: he cancelled it in Scan old messages meanwhile
+      if (!HistoryScanner(this, source).run(id)) return CatchUp(CatchUp.STOPPED)
+      val p = preview(id)
+      if (p.newCount == 0 && p.notUnderstood == 0) {
+        cancel(id) // nothing to add: no empty import in Past imports
+        return CatchUp(CatchUp.DONE, 0, p.already, 0, p.checked)
+      }
+      val r = commit(id, null)
+      return CatchUp(CatchUp.DONE, r.imported, r.already, r.unrecognized, p.checked)
+    } catch (t: Throwable) {
+      // only this check's own staging rows go; it must not stay open and take over his next scan
+      try {
+        cancel(id)
+      } catch (_: Throwable) {
+      }
+      throw t
+    }
+  }
+
+  data class CatchUp(val status: String, val added: Int = 0, val already: Int = 0, val unclear: Int = 0, val checked: Long = 0) {
+    companion object {
+      const val DONE = "done"
+      const val SCAN_OPEN = "scanOpen"
+      const val STOPPED = "stopped"
+    }
+  }
+
   // ------------------------------------------------------------ preview / import / undo
 
   private data class Applied(val fresh: Int, val already: Int, val unrec: Int, val toReview: Int, val found: Int)

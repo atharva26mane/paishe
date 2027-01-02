@@ -1,6 +1,8 @@
 import { NativeModule, requireNativeModule } from 'expo';
 
 import {
+  AppVersion,
+  CatchUpResult,
   ImportResult,
   JoinName,
   LaunchableApp,
@@ -12,6 +14,7 @@ import {
   SetupStatus,
   SimulateResult,
   UndoResult,
+  UpdateBusy,
 } from './PaisheNative.types';
 
 declare class PaisheNativeModule extends NativeModule<PaisheNativeModuleEvents> {
@@ -68,6 +71,19 @@ declare class PaisheNativeModule extends NativeModule<PaisheNativeModuleEvents> 
   joinNames(keys: string[], mainKey: string, groupName: string): Promise<boolean>;
   unjoinNames(groupKey: string): Promise<boolean>;
   dismissJoin(keys: string[]): Promise<boolean>;
+  // Updates (Paishe itself never goes online: the separate Paishe Updater app does)
+  /** Is Paishe in the middle of the popup, an SMS scan, a statement import or a restore? */
+  updateBusy(): UpdateBusy;
+  /** The installed version, as Android reports it. */
+  appVersion(): AppVersion;
+  isUpdaterInstalled(): boolean;
+  /** Opens Paishe Updater; without it the latest release page in the browser. */
+  openUpdater(): Promise<'updater' | 'browser' | 'none'>;
+  /** The versionCode that ran last time; null on a fresh install or after 0.9.1 and older. */
+  lastRunVersionCode(): number | null;
+  setLastRunVersionCode(code: number): boolean;
+  /** After an update: SMS from `since` on, through the normal scan + import. */
+  catchUpScan(since: number): Promise<CatchUpResult>;
   fixFormat(formatKey: string, action: 'TX' | 'IGNORE', type: 'DEBIT' | 'CREDIT' | 'REFUND' | null, amountIndex: number | null): Promise<number>;
 }
 

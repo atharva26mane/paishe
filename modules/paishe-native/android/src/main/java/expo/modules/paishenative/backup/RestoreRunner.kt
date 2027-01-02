@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.util.Log
 import expo.modules.paishenative.core.AndroidSqlDb
+import expo.modules.paishenative.core.Busy
 import expo.modules.paishenative.core.PaisheDb
 import expo.modules.paishenative.core.Pipeline
 import expo.modules.paishenative.history.Restore
@@ -100,18 +101,24 @@ object RestoreRunner {
     }
   }
 
+  /** Marked busy ("restore") from start to end, so no update is installed in the middle of it. */
   private fun inLine(context: Context, block: (Context) -> Unit) {
-    val app = context.applicationContext
+    Busy.begin(Busy.RESTORE)
     try {
-      Pipeline.executor.submit(Callable { block(app) }).get()
-    } catch (e: ExecutionException) {
-      throw e.cause ?: e
-    }
-    try {
-      Pipeline.afterChange(app, "restore")
-    } catch (t: Throwable) {
-      // the data is already replaced: a notification problem must not be told as "nothing was changed"
-      Log.e("PaisheRestore", "restored, but could not refresh", t)
+      val app = context.applicationContext
+      try {
+        Pipeline.executor.submit(Callable { block(app) }).get()
+      } catch (e: ExecutionException) {
+        throw e.cause ?: e
+      }
+      try {
+        Pipeline.afterChange(app, "restore")
+      } catch (t: Throwable) {
+        // the data is already replaced: a notification problem must not be told as "nothing was changed"
+        Log.e("PaisheRestore", "restored, but could not refresh", t)
+      }
+    } finally {
+      Busy.end(Busy.RESTORE)
     }
   }
 }

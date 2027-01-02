@@ -12,6 +12,7 @@ import android.os.Build
 import android.provider.Telephony
 import android.util.Log
 import expo.modules.paishenative.core.AndroidSqlDb
+import expo.modules.paishenative.core.Busy
 import expo.modules.paishenative.core.DataBus
 import expo.modules.paishenative.core.PaisheDb
 import expo.modules.paishenative.history.HistoryScanner
@@ -22,6 +23,8 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -78,7 +81,7 @@ object ScanRunner {
     executor.execute {
       try {
         val s = store(app)
-        HistoryScanner(s, SmsInbox(app)).run(imp.id, onProgress = { DataBus.changed("scan") })
+        Busy.during(Busy.SCAN) { HistoryScanner(s, SmsInbox(app)).run(imp.id, onProgress = { DataBus.changed("scan") }) }
       } catch (t: Throwable) {
         Log.e(TAG, "scan failed", t)
         try {
@@ -128,6 +131,29 @@ object ScanRunner {
   }
 
   fun isRunning() = running.get()
+
+  /**
+   * After an app update: SMS from [since] on, through the normal scan + import ([HistoryStore.catchUp]).
+   * Runs on the scan thread, so never beside another scan. Null: Paishe may not read SMS.
+   */
+  fun catchUp(context: Context, since: Long): HistoryStore.CatchUp? {
+    val app = context.applicationContext
+    if (!canRead(app)) return null
+    // a scan that is open (running or waiting for review) is his: leave it alone
+    val open = try {
+      store(app).activeImport()
+    } catch (t: Throwable) {
+      null
+    }
+    if (open != null) return HistoryStore.CatchUp(HistoryStore.CatchUp.SCAN_OPEN)
+    val r = try {
+      executor.submit(Callable { Busy.during(Busy.SCAN) { store(app).catchUp(since, SmsInbox(app)) } }).get()
+    } catch (e: ExecutionException) {
+      throw e.cause ?: e
+    }
+    DataBus.changed("scan")
+    return r
+  }
 }
 
 /**

@@ -56,3 +56,21 @@ export type PairResult =
   | { result: 'conflict'; fields: string[] }
   | { result: 'different' }
   | { result: 'gone' };
+
+export type BusyReason = 'popup' | 'scan' | 'import' | 'restore';
+
+export type UpdateBusy = { busy: boolean; reason: BusyReason | null };
+
+export type AppVersion = { versionName: string; versionCode: number; firstInstallTime: number; lastUpdateTime: number };
+
+/**
+ * The check for SMS missed during an update. 'scanOpen': an old-messages scan is open, left alone.
+ * 'stopped': it was cancelled meanwhile. 'noPermission': Paishe may not read SMS.
+ */
+export type CatchUpResult = {
+  status: 'done' | 'scanOpen' | 'stopped' | 'noPermission';
+  added: number;
+  already: number;
+  unclear: number;
+  checked: number;
+};
